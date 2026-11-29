@@ -26,7 +26,7 @@ use rguezque\Contract\BagInterface;
  * @method Session withNamespace(?string $session_name = null) Create or return an instance of `Session` from the specified namespace.
  * @method Session withDefault() Create or return an instance of `Session` with the default PHP session name 'AppSession.
  * @method string getNamespace() Return the current session vars namespace.
- * @method bool exists(string $namespace) Return `true` if a namespace already exists, otherwise `false`.
+ * @method bool hasInstance(string $namespace) Return `true` if an instance for the namespace is registered, otherwise `false`.
  * @method void start() Starts or resume a session.
  * @method void regenerateId(bool $delete_old_session = true) Regenerates the session ID to prevent session fixation attacks.
  * @method bool started() Return true if already exists an active session, otherwise false.
@@ -40,6 +40,7 @@ use rguezque\Contract\BagInterface;
  * @method void remove(string $key) Removes a session var by name.
  * @method void clear() Removes all session vars.
  * @method bool destroy() Destroy the active session.
+ * @method void save() Saves the session data and ends the session.
  */
 final class Session implements BagInterface, ArgumentsInterface, Countable
 {
@@ -132,14 +133,26 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
     }
 
     /**
-     * Return `true` if a namespace already exists, otherwise `false`.
+     * Return `true` if an instance for the namespace is registered in this process.
      * 
-     * @param string $namespace The session vars namespace to check if it already exists
+     * @param string $namespace The session vars namespace to check for a registered instance
      * @return bool
+     */
+    public static function hasInstance(string $namespace): bool
+    {
+        return isset(self::$instances[trim($namespace)]);
+    }
+
+    /**
+     * Check whether a session instance is registered for the namespace.
+     *
+     * @param string $namespace The session vars namespace
+     * @return bool
+     * @deprecated Use hasInstance() instead.
      */
     public static function exists(string $namespace): bool
     {
-        return isset(self::$instances[trim($namespace)]);
+        return self::hasInstance($namespace);
     }
 
     /**
@@ -182,16 +195,12 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
         self::assertValidSessionName($session_name);
         session_name($session_name);
 
-        $options = self::$start_options;
-
-        if ([] === $options) {
-            $options = [
-                'use_strict_mode' => true,
-                'cookie_httponly' => true,
-                'cookie_samesite' => 'Strict',
-                'cookie_secure' => self::isHttps(),
-            ];
-        }
+        $options = array_replace([
+            'use_strict_mode' => true,
+            'cookie_httponly' => true,
+            'cookie_samesite' => 'Strict',
+            'cookie_secure' => self::isHttps(),
+        ], self::$start_options);
 
         if (!session_start($options)) {
             throw new RuntimeException('Unable to start session.');
@@ -308,7 +317,7 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
     public function valid(string $key): bool
     {
         return $this->has($key)
-            && null !== ($_SESSION[$this->namespace][$key] ?? null);
+            && !empty($_SESSION[$this->namespace][$key]);
     }
 
     /**
@@ -366,10 +375,11 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
 
         $_SESSION = [];
 
+        $cookieDeleted = true;
         if (ini_get('session.use_cookies')) {
             $params = session_get_cookie_params();
 
-            setcookie(session_name(), '', [
+            $cookieDeleted = setcookie(session_name(), '', [
                 'expires' => time() - 42000,
                 'path' => $params['path'],
                 'domain' => $params['domain'],
@@ -379,7 +389,9 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
             ]);
         }
 
-        return session_destroy();
+        $sessionDestroyed = session_destroy();
+
+        return $cookieDeleted && $sessionDestroyed;
     }
 
     /**

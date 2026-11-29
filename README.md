@@ -589,24 +589,33 @@ try {
 
 ## Sesión
 
-La clase `Session` sirve para la creación de sesiones y la administración de variables de `$_SESSION` que son almacenadas en un _namespace_. Se inicializa o selecciona una colección de variables de sesión con el método estático `Session::withNamespace` el cual devuelve un objeto `Session`. Los métodos disponibles son:
+La clase `Session` administra variables de `$_SESSION` agrupadas por _namespace_. Cada llamada a `Session::withNamespace()` crea o recupera una instancia para ese _namespace_ en el proceso actual.
 
-- `withNamespace(string $namespace = '')`: Es el punto de entrada para crear o recuperar un objeto `Session` con el patrón _Singleton_. Se envía como argumento un nombre para el _namespace_ de las variables de sesión. Este método estático funciona como un constructor semántico para hacerlo más descriptivo; además de que implementa el patrón _Multiton_ que permita crear y administrar diferentes _namespace_ evitando sobrescribirlos.
-- `exists(string $namespace)`: Método estático que devuelve `true` si un namespace ya existe, `false` en caso contrario.
-- `start()`: Inicia o retoma la sesión activa.
+- `configure(?string $session_name = null, array $start_options = [])`: Configura el nombre y las opciones de la sesión antes de iniciarla. Las opciones recibidas sobrescriben las predeterminadas; las opciones predeterminadas incluyen modo estricto, cookie `HttpOnly`, `SameSite=Strict` y `Secure` cuando la petición usa HTTPS.
+- `withNamespace(string $namespace)`: Crea o recupera la instancia de `Session` asociada al _namespace_.
+- `withDefault()`: Crea o recupera la instancia del _namespace_ predeterminado (`app`).
+- `hasInstance(string $namespace)`: Devuelve `true` si hay una instancia registrada para ese _namespace_ en el proceso actual. No comprueba si existen datos guardados en `$_SESSION`.
+- `exists(string $namespace)`: Alias obsoleto de `hasInstance()`.
+- `start()`: Inicia o retoma la sesión.
 - `started()`: Devuelve `true` si la sesión está activa.
+- `disabled()`: Devuelve `true` si las sesiones están deshabilitadas en PHP.
 - `regenerateId(bool $delete_old_session = true)`: Regenera el ID de la sesión actual.
-- `getNamespace`: Devuelve el nombre del actual _namespace_.
-- `set(string $key, mixed $value)`: Crea o sobrescribe una variable de sesion.
-- `get(string $key, mixed $default = null)`: Devuelve una variable de sesión, si no existe devuelve el valor default que se asigne en el segundo parámetro.
-- `all()`: Devuelve un array con todas las variables de sesión del actual _namespace_.
-- `has(string $key)`: Devuelve `true` si existe una variable de sesión.
-- `valid(string $key)`: Devuelve `true` si una variable de sesión no es `null` y no está vacía.
+- `getNamespace()`: Devuelve el _namespace_ de esta instancia.
+- `set(string $key, mixed $value)`: Crea o sobrescribe una variable de sesión.
+- `get(string $key, mixed $default = null)`: Devuelve una variable de sesión; si no existe, devuelve el valor predeterminado.
+- `all()`: Devuelve un array con las variables del _namespace_ actual.
+- `has(string $key)`: Devuelve `true` si existe la variable de sesión, incluso si su valor es `null`.
+- `valid(string $key)`: Devuelve `true` si la variable existe y su valor no es vacío según PHP (`null`, `''`, `false`, `0`, `'0'` y `[]` se consideran vacíos).
 - `remove(string $key)`: Elimina una variable de sesión.
-- `clear()`: Elimina todas las variables de sesión.
-- `destroy()`; Destruye la sesión actual junto con las cookies y variables de sesión.
+- `clear()`: Elimina todas las variables del _namespace_ actual.
+- `save()`: Guarda los datos de sesión y cierra la sesión activa, liberando el bloqueo.
+- `destroy()`: Destruye la sesión y, si PHP usa cookies para sesiones, intenta eliminar la cookie. Devuelve `false` si no hay una sesión activa o si falla la destrucción de la sesión o de la cookie.
 
 ```php
+Session::configure('AppSession', [
+    'cookie_lifetime' => 3600,
+]);
+
 $session = Session::withNamespace('my_custom_namespace');
 $session->set('nombre', 'Juan');
 $session->set('edad', 30);

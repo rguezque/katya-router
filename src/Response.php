@@ -25,6 +25,8 @@ use RuntimeException;
  * @method void clear() Reset the initial values for response
  */
 class Response {
+    private const BODY_WRITE_CHUNK_SIZE = 8192;
+
     /**
      * HTTP status code
      * 
@@ -70,13 +72,19 @@ class Response {
         $length = strlen($content);
         $written = 0;
         while ($written < $length) {
-            $bytesWritten = fwrite($resource, substr($content, $written));
-            if (false === $bytesWritten || 0 === $bytesWritten) {
+            $chunk = substr($content, $written, self::BODY_WRITE_CHUNK_SIZE);
+            $bytes_written = fwrite($resource, $chunk);
+            if (false === $bytes_written || 0 === $bytes_written) {
                 fclose($resource);
                 throw new RuntimeException('Unable to write the complete response body.');
             }
 
-            $written += $bytesWritten;
+            $written += $bytes_written;
+        }
+
+        if (!rewind($resource)) {
+            fclose($resource);
+            throw new RuntimeException('Unable to rewind the response body stream.');
         }
 
         $this->body = new Stream($resource);

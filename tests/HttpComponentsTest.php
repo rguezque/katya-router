@@ -206,6 +206,7 @@ final class HttpComponentsTest extends TestCase
     {
         $response = new Response('body', 201, ['X-Test' => 'yes']);
         self::assertSame(201, $response->getStatusCode());
+        self::assertSame('body', $response->body->getContents());
         self::assertSame('body', self::responseBody($response));
         $response->setStatusCode(202);
         $response->clear();
@@ -220,6 +221,14 @@ final class HttpComponentsTest extends TestCase
         self::assertSame('/new', $redirect->headers->get('Location'));
         $this->expectException(InvalidArgumentException::class);
         new RedirectResponse('/new', 200);
+    }
+
+    public function testResponseWritesLargeBodiesInChunks(): void
+    {
+        $content = str_repeat('response-body-', 1024);
+        $response = new Response($content);
+
+        self::assertSame($content, $response->body->getContents());
     }
 
     public function testResponsePreservesWhitespaceAndValidatesStatusCodes(): void

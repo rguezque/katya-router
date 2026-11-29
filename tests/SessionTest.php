@@ -28,12 +28,16 @@ final class SessionTest extends TestCase
         $session = Session::withNamespace(' phpunit ');
         self::assertSame($session, Session::withNamespace('phpunit'));
         self::assertSame('phpunit', $session->getNamespace());
-        self::assertTrue(Session::exists('phpunit'));
+        self::assertTrue(Session::hasInstance('phpunit'));
         self::assertSame(Session::withDefault(), Session::withNamespace(Session::DEFAULT_NAMESPACE));
 
         $session->start();
         self::assertTrue($session->started());
         self::assertFalse($session->disabled());
+        self::assertSame('1', ini_get('session.use_strict_mode'));
+        $cookieParams = session_get_cookie_params();
+        self::assertTrue($cookieParams['httponly']);
+        self::assertSame('Strict', $cookieParams['samesite']);
         $session->set('name', 'Ada');
         $session->set('nullable', null);
         self::assertSame('Ada', $session->get('name'));
@@ -58,6 +62,27 @@ final class SessionTest extends TestCase
         self::assertFalse($session->destroy());
     }
 
+    public function testValidRejectsEmptyValues(): void
+    {
+        Session::configure('KatyaValidTest', ['use_cookies' => 0]);
+        $session = Session::withNamespace('valid-test');
+
+        foreach ([
+            'empty-string' => '',
+            'zero' => 0,
+            'false' => false,
+            'zero-string' => '0',
+            'null' => null,
+        ] as $key => $value) {
+            $session->set($key, $value);
+            self::assertFalse($session->valid($key));
+        }
+
+        $session->set('non-empty', 'value');
+        self::assertTrue($session->valid('non-empty'));
+        $session->destroy();
+    }
+
     public function testSessionRejectsInvalidNamespaceAndSessionName(): void
     {
         try {
@@ -69,6 +94,16 @@ final class SessionTest extends TestCase
 
         $this->expectException(InvalidArgumentException::class);
         Session::configure('invalid-name');
+    }
+
+    public function testHasInstanceChecksForRegisteredNamespaces(): void
+    {
+        self::assertFalse(Session::hasInstance('exists-test'));
+
+        Session::withNamespace('exists-test');
+
+        self::assertTrue(Session::hasInstance('exists-test'));
+        self::assertTrue(Session::exists('exists-test'));
     }
 
     public function testConfiguringAnActiveSessionIsRejected(): void
@@ -83,7 +118,7 @@ final class SessionTest extends TestCase
         } catch (RuntimeException) {
             self::assertTrue(true);
         } finally {
-            $session->destroy();
+            self::assertTrue($session->destroy());
         }
     }
 }
