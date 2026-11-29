@@ -25,15 +25,15 @@ use rguezque\Request;
  *
  * Origin matching rules:
  *  - A valid URL (with scheme) is matched literally against scheme://host[:port].
- *  - Any other string is treated as a PCRE regex (you must include delimiters or
- *    the class will wrap it with `~`).
+ *  - Any other string is treated as a raw PCRE regex pattern without delimiters.
+ *    Patterns are anchored and wrapped with `~` by this class.
  *  - The wildcard `*` matches any origin.
  *
  * @method CorsConfig addOrigin(string $origin, array $methods = ["*"], array $config = []) Add an origin with specific configuration
  */
 class CorsConfig
 {
-    private const WILDCARD_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'];
+    private const WILDCARD_METHODS = ['GET', 'HEAD', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'];
     /**
      * Maximum number of entries kept in the origin lookup cache.
      * Prevents unbounded memory growth when many distinct origins are seen
@@ -109,8 +109,33 @@ class CorsConfig
             'regex' => $regex
         ];
 
+        foreach (['allowed_headers', 'expose_headers'] as $header_option) {
+            $header_names = $normalized_config['config'][$header_option];
+            if (!is_array($header_names)) {
+                throw new InvalidArgumentException(sprintf('CORS option "%s" must be an array.', $header_option));
+            }
+
+            foreach ($header_names as $header_name) {
+                if (!is_string($header_name) || '' === trim($header_name)) {
+                    throw new InvalidArgumentException(sprintf('CORS option "%s" must contain non-empty strings.', $header_option));
+                }
+            }
+        }
+
+        $max_age = $normalized_config['config']['max_age'];
+        if (null !== $max_age && (!is_int($max_age) || $max_age < 0)) {
+            throw new InvalidArgumentException('CORS option "max_age" must be a non-negative integer or null.');
+        }
+
         if ('*' === $origin && $normalized_config['config']['supports_credentials']) {
             throw new InvalidArgumentException('For security reasons, the use of the wildcard "*" in the origin definition is prohibited when "supports_credentials" is set to true');
+        }
+
+        if (
+            $normalized_config['config']['supports_credentials']
+            && $this->hasWildcardHeader($normalized_config['config']['expose_headers'])
+        ) {
+            throw new InvalidArgumentException('Wildcard "expose_headers" cannot be used with "supports_credentials"; list the exposed headers explicitly.');
         }
 
         $this->origins[$origin] = $normalized_config;
@@ -211,11 +236,18 @@ class CorsConfig
             'Access-Control-Allow-Methods',
             implode(', ', $this->getAllowedMethods($origin_config))
         );
-        // Add allowed headers
-        $headers->set(
-            'Access-Control-Allow-Headers',
-            implode(', ', $origin_config['config']['allowed_headers'])
-        );
+        $allowed_headers = $origin_config['config']['allowed_headers'];
+        if (
+            $origin_config['config']['supports_credentials']
+            && $this->hasWildcardHeader($allowed_headers)
+        ) {
+            $allowed_headers = $this->parseRequestedHeaders(
+                is_string($requested_headers) ? $requested_headers : ''
+            );
+        }
+        if ([] !== $allowed_headers) {
+            $headers->set('Access-Control-Allow-Headers', implode(', ', $allowed_headers));
+        }
 
         // Credentials support
         if ($origin_config['config']['supports_credentials']) {
@@ -223,8 +255,8 @@ class CorsConfig
         }
 
         // Add max age for preflight caching
-        if ($origin_config['config']['max_age']) {
-            $headers->set('Access-Control-Max-Age', (string)$origin_config['config']['max_age']);
+        if (null !== $origin_config['config']['max_age']) {
+            $headers->set('Access-Control-Max-Age', (string) $origin_config['config']['max_age']);
         }
 
         $vary = 'Access-Control-Request-Method, Access-Control-Request-Headers';
@@ -347,9 +379,17 @@ class CorsConfig
             return $url;
         }
 
-        $origin = $parts['scheme'] . '://' . $parts['host'];
-        if (isset($parts['port'])) {
-            $origin .= ':' . $parts['port'];
+        $scheme = strtolower($parts['scheme']);
+        $host = strtolower($parts['host']);
+        $port = $parts['port'] ?? null;
+
+        if (('http' === $scheme && 80 === $port) || ('https' === $scheme && 443 === $port)) {
+            $port = null;
+        }
+
+        $origin = $scheme . '://' . $host;
+        if (null !== $port) {
+            $origin .= ':' . $port;
         }
 
         return $origin;
@@ -391,21 +431,42 @@ class CorsConfig
      * An empty `Access-Control-Request-Headers` value is considered valid
      * (browsers may send it empty when no custom headers are required).
      */
+    private function hasWildcardHeader(array $headers): bool
+    {
+        foreach ($headers as $header) {
+            if ('*' === strtolower(trim($header))) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Parse a comma-separated request header list, preserving its original casing.
+     *
+     * @return array<string>
+     */
+    private function parseRequestedHeaders(string $requested_headers): array
+    {
+        $headers = array_map('trim', explode(',', trim($requested_headers)));
+
+        return array_values(array_filter($headers, static fn(string $header): bool => '' !== $header));
+    }
+
     private function areHeadersAllowed(array $origin_config, string $requested_headers): bool
     {
-        $allowed = array_map('strtolower', $origin_config['config']['allowed_headers']);
+        $allowed = array_map(
+            static fn(string $header): string => strtolower(trim($header)),
+            $origin_config['config']['allowed_headers']
+        );
         // If any header with '*' is allowed, return true immediately
-        if (in_array('*', $allowed, true)) {
+        if ($this->hasWildcardHeader($allowed)) {
             return true;
         }
-        $trimmed = trim($requested_headers);
-        // Empty request-headers is valid: the client is not asking for any custom header.
-        if ('' === $trimmed) {
-            return true;
-        }
-        $requested = array_map('strtolower', array_map('trim', explode(',', $trimmed)));
-        // Remove empty entries that could appear from trailing commas
-        $requested = array_filter($requested, static fn(string $h): bool => '' !== $h);
+
+        $requested = array_map('strtolower', $this->parseRequestedHeaders($requested_headers));
+
         return empty(array_diff($requested, $allowed));
     }
 }

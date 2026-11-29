@@ -125,6 +125,81 @@ final class ServicesCorsTest extends TestCase
         self::assertFalse($config->handle(self::request(['REQUEST_METHOD' => 'GET'])));
     }
 
+    public function testCorsNormalizesLiteralOrigins(): void
+    {
+        $config = (new CorsConfig())->addOrigin('HTTPS://EXAMPLE.TEST:443/api', ['GET']);
+
+        $headers = $config->handle(self::request([
+            'REQUEST_METHOD' => 'GET',
+            'HTTP_ORIGIN' => 'https://example.test',
+        ]));
+
+        self::assertNotFalse($headers);
+        self::assertSame('https://example.test', $headers->get('Access-Control-Allow-Origin'));
+    }
+
+    public function testCorsWildcardMethodsIncludeHead(): void
+    {
+        $config = (new CorsConfig())->addOrigin('https://example.test', ['*']);
+
+        self::assertNotFalse($config->handle(self::request([
+            'REQUEST_METHOD' => 'HEAD',
+            'HTTP_ORIGIN' => 'https://example.test',
+        ])));
+
+        $preflight = $config->handlePreflight(self::request([
+            'REQUEST_METHOD' => 'OPTIONS',
+            'HTTP_ORIGIN' => 'https://example.test',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'HEAD',
+        ]));
+
+        self::assertNotFalse($preflight);
+        self::assertSame('GET, HEAD, POST, PUT, DELETE, PATCH, OPTIONS', $preflight->get('Access-Control-Allow-Methods'));
+    }
+
+    public function testCorsCredentialedHeaderWildcardReflectsRequestedHeaders(): void
+    {
+        $config = (new CorsConfig([
+            'allowed_headers' => ['*'],
+            'supports_credentials' => true,
+        ]))->addOrigin('https://example.test', ['GET']);
+
+        $preflight = $config->handlePreflight(self::request([
+            'REQUEST_METHOD' => 'OPTIONS',
+            'HTTP_ORIGIN' => 'https://example.test',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+            'HTTP_ACCESS_CONTROL_REQUEST_HEADERS' => 'content-type, X-Token',
+        ]));
+
+        self::assertNotFalse($preflight);
+        self::assertSame('content-type, X-Token', $preflight->get('Access-Control-Allow-Headers'));
+        self::assertSame('true', $preflight->get('Access-Control-Allow-Credentials'));
+    }
+
+    public function testCorsRejectsCredentialedExposeHeaderWildcard(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        (new CorsConfig([
+            'expose_headers' => ['*'],
+            'supports_credentials' => true,
+        ]))->addOrigin('https://example.test');
+    }
+
+    public function testCorsCanDisablePreflightCachingWithZeroMaxAge(): void
+    {
+        $config = (new CorsConfig(['max_age' => 0]))
+            ->addOrigin('https://example.test', ['GET']);
+
+        $preflight = $config->handlePreflight(self::request([
+            'REQUEST_METHOD' => 'OPTIONS',
+            'HTTP_ORIGIN' => 'https://example.test',
+            'HTTP_ACCESS_CONTROL_REQUEST_METHOD' => 'GET',
+        ]));
+
+        self::assertNotFalse($preflight);
+        self::assertSame('0', $preflight->get('Access-Control-Max-Age'));
+    }
+
     public function testCorsValidatesWildcardCredentialsAndOriginPatterns(): void
     {
         try {
@@ -148,6 +223,29 @@ final class ServicesCorsTest extends TestCase
         ]));
         self::assertNotFalse($headers);
         self::assertSame('https://api.example.test', $headers->get('Access-Control-Allow-Origin'));
+    }
+
+    public function testCorsHandlerKeepsNestedRequestHeadersIsolated(): void
+    {
+        $handler = new CorsHandler(
+            (new CorsConfig())
+                ->addOrigin('https://first.example', ['GET'])
+                ->addOrigin('https://second.example', ['GET'])
+        );
+
+        $response = $handler(self::request([
+            'REQUEST_METHOD' => 'GET',
+            'HTTP_ORIGIN' => 'https://first.example',
+        ]), static function (Request $request) use ($handler): Response {
+            $handler(self::request([
+                'REQUEST_METHOD' => 'GET',
+                'HTTP_ORIGIN' => 'https://second.example',
+            ]), static fn(Request $nestedRequest): Response => new Response('nested'));
+
+            return new Response('outer');
+        });
+
+        self::assertSame('https://first.example', $response->headers->get('Access-Control-Allow-Origin'));
     }
 
     public function testCorsHandlerHandlesPreflightMergesVaryAndCanBeDisabled(): void

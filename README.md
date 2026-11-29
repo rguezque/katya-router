@@ -942,6 +942,8 @@ $router->get('/user/{name}', function(Request $request) {
 
 _(Cross-Origin Resource Sharing)_. Esta configuración se define a través de un objeto `CorsConfig` en el cual se agregan los orígenes, y configuraciones adicionales. CORS es un ejemplo de middleware a nivel de router.
 
+Los patrones regex de origen se proporcionan sin delimitadores PCRE; `CorsConfig` los ancla y añade sus propios delimitadores. Al usar credenciales, `allowed_headers => ['*']` refleja los encabezados solicitados durante el preflight, mientras que los encabezados expuestos deben enumerarse explícitamente.
+
 ```php
 require __DIR__.'/vendor/autoload.php';
 

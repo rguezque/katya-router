@@ -34,14 +34,14 @@ class CorsHandler implements MiddlewareInterface
 
         // Manejar preflight requests
         if ($this->isPreflight($request)) {
-            return $this->handlePreflight($request);
+            $cors_headers = $this->cors_config->handlePreflight($request) ?: null;
+            return $this->createPreflightResponse($cors_headers);
         }
-        // Resolve CORS headers
-        $this->resolveHeaders($request);
-        // Apply resolved CORS headers to response
+
+        $cors_headers = $this->cors_config->handle($request) ?: null;
         $response = $next($request);
-        
-        return $this->applyCorsHeaders($response);
+
+        return $this->applyResolvedHeaders($response, $cors_headers);
     }
 
     /**
@@ -65,9 +65,14 @@ class CorsHandler implements MiddlewareInterface
     public function handlePreflight(Request $request): Response
     {
         $this->resolvePreflightHeaders($request);
+        return $this->createPreflightResponse($this->cors_headers);
+    }
+
+    private function createPreflightResponse(?HttpHeaders $cors_headers): Response
+    {
         $response = new Response();
         $response->setStatusCode(HttpStatus::HTTP_NO_CONTENT);
-        return $this->applyCorsHeaders($response);
+        return $this->applyResolvedHeaders($response, $cors_headers);
     }
 
     /**
@@ -100,10 +105,15 @@ class CorsHandler implements MiddlewareInterface
      */
     public function applyCorsHeaders(Response $response): Response
     {
-        if (null === $this->cors_headers) {
+        return $this->applyResolvedHeaders($response, $this->cors_headers);
+    }
+
+    private function applyResolvedHeaders(Response $response, ?HttpHeaders $cors_headers): Response
+    {
+        if (null === $cors_headers) {
             return $response;
         }
-        foreach ($this->cors_headers as $key => $value) {
+        foreach ($cors_headers as $key => $value) {
             if ('vary' !== strtolower($key)) {
                 $response->headers->set($key, $value);
                 continue;
