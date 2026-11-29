@@ -17,7 +17,6 @@ A lightweight PHP router
     - [`fetch`: renderizar una plantilla](#fetch-renderizar-una-plantilla)
     - [`extends`, `startSection`, `stopSection` y `yieldSection`: usar layouts](#extends-startsection-stopsection-y-yieldsection-usar-layouts)
     - [`addDirectory`: registrar un directorio con espacio de nombres](#adddirectory-registrar-un-directorio-con-espacio-de-nombres)
-    - [`fetchFragment`: guardar un fragmento como argumento](#fetchfragment-guardar-un-fragmento-como-argumento)
     - [`insert`: imprimir una plantilla parcial](#insert-imprimir-una-plantilla-parcial)
     - [`addArgument`: agregar un argumento compartido](#addargument-agregar-un-argumento-compartido)
     - [`addArguments`: agregar varios argumentos compartidos](#addarguments-agregar-varios-argumentos-compartidos)
@@ -330,6 +329,8 @@ $router->setServices($services);
 
 `fetch(string $view, array $data = [])` renderiza la plantilla y devuelve su contenido como una cadena, por ejemplo, para usarlo en un `HtmlResponse`. El nombre puede incluir u omitir el sufijo `.view.php`; `$data` contiene las variables disponibles en la plantilla.
 
+Las plantillas deben estar dentro del directorio configurado para el namespace correspondiente; las rutas y enlaces simbólicos que apunten fuera de él se rechazan.
+
 ```php
 $router->get('/home', function (Request $request, Services $services): Response {
     $view = $services->view();
@@ -360,6 +361,8 @@ Una vista puede seleccionar un layout con `extends(string $template)` e insertar
 
 Al usar un layout, el resultado de la vista se reemplaza por el del layout; coloca en secciones todo el contenido de la vista que quieras conservar. El layout recibe los mismos datos que `fetch`. Los nombres de layout y sección no pueden estar vacíos, y las dependencias circulares entre layouts generan una `InvalidArgumentException`.
 
+Cada renderización, incluida una parcial invocada con `insert`, resuelve sus propios layouts y secciones sin modificar los de la vista que la llamó. Las secciones y los búferes de salida abiertos por una plantilla deben cerrarse antes de que termine; de lo contrario se genera una `InvalidArgumentException`.
+
 ```php
 <!-- page.view.php -->
 <?php $this->extends('layouts/main'); ?>
@@ -389,22 +392,6 @@ Al usar un layout, el resultado de la vista se reemplaza por el del layout; colo
 ```php
 $view->addDirectory('admin', __DIR__.'/views/admin');
 $template = $view->fetch('admin::dashboard');
-```
-
-### `fetchFragment`: guardar un fragmento como argumento
-
-`fetchFragment(string $template, string $name, array $data = [])` renderiza una plantilla y guarda el resultado como argumento compartido con el nombre indicado. Devuelve la instancia de `ViewEngine`, por lo que se puede encadenar con otros métodos.
-
-```php
-$view->fetchFragment('top_menu', 'menu_superior');
-$template = $view->fetch('home');
-```
-
-En `home.view.php`, el resultado está disponible como `$menu_superior`:
-
-```php
-<!-- home.view.php -->
-<header><?= $menu_superior ?></header>
 ```
 
 ### `insert`: imprimir una plantilla parcial
@@ -439,7 +426,7 @@ La plantilla parcial puede usar los datos recibidos:
 
 ### `setArguments`: reemplazar los argumentos compartidos
 
-`setArguments(array $data)` reemplaza el conjunto completo de argumentos compartidos. `addArguments` y `setArguments` esperan un array asociativo.
+`setArguments(array $data)` reemplaza el conjunto completo de argumentos compartidos. `addArguments` y `setArguments` esperan un array asociativo; `setArguments([])` elimina todos los argumentos compartidos y `addArguments([])` no cambia ninguno.
 
 Los tres métodos devuelven la instancia de `ViewEngine`, así que permiten encadenamiento:
 
@@ -518,6 +505,17 @@ $response->body->write('Not Found. The request URL do not match any route.');
 $response->setStatusCode(\rguezque\HttpStatus::HTTP_NOT_FOUND);
 ```
 
+Si se proporciona contenido al crear la respuesta, el puntero queda al final y se puede agregar contenido. Antes de leer el cuerpo completo con `getContents()` o convertirlo a cadena, llama a `rewind()`:
+
+```php
+$response = new \rguezque\Response('Hola');
+$response->body->write(' mundo');
+$response->body->rewind();
+$contenido = $response->body->getContents(); // 'Hola mundo'
+```
+
+Después de leer o mover el puntero, usa `seek(0, SEEK_END)` antes de agregar más contenido sin sobrescribir el existente. El emisor hace `rewind()` automáticamente antes de enviar el cuerpo.
+
 > [!TIP]
 > Utiliza `JsonResponse` para devolver datos de una API en formato `JSON` , `HtmlResponse` para devolver contenido `html` (vistas) y `RedirectResponse` para redirecciones.
 
@@ -546,21 +544,26 @@ Dependiendo de si lo usas en una Request o una Response, la funcionalidad varía
 
 2. **En un Response (Respuesta)**
 
-    Sirve para construir el contenido que enviarás de vuelta al cliente. Encapsula el _stream_ `php://memory`.
-    - `$response->body->write("contenido")`: Escribe texto o datos en la respuesta. Múltiples llamadas concatenan el texto.
+    Sirve para construir el contenido que enviarás de vuelta al cliente. Encapsula un _stream_ `php://temp` que puede pasar a disco.
+    - `$response->body->write("contenido")`: Escribe desde la posición actual del puntero; comprueba el número de bytes escritos.
 
 Los métodos de esta clase son:
 
-- `write(mixed $string)`: Escribe contenido y retorna el total de bytes escritos; o `false` en error.
+- `write(string $string)`: Escribe contenido y retorna los bytes escritos, que pueden ser menos de los solicitados, o `false` en error.
+- `writeAll(string $string)`: Escribe todo el contenido y devuelve el número de bytes; lanza `RuntimeException` si falla o no puede avanzar. Puede haber escrito parte del contenido antes del error; para streams no bloqueantes, el mensaje indica cuántos bytes se escribieron.
 - `read(int $length)`: Lee el _stream_.
 - `getContents()`: Recupera el contenido _string_ restante del _stream_ desde la posición actual del puntero.
 - `detach()`: Libera y devuelve el flujo actual.
-- `getSize()`: Devuelve el tamaño en bytes del _stream_.
+- `getSize()`: Devuelve el tamaño en bytes para archivos regulares y streams de memoria, o `null` cuando no está disponible, por ejemplo, para sockets.
 - `tell()`: Devuelve la posición actual del puntero de lectura/escritura del _stream_.
 - `eof()`: Devuelve `true` si el puntero del _stream_ está al final del archivo; `false` en caso contrario.
 - `seek(int $offset, int $whence = SEEK_SET)`: Establece el indicador de posición del archivo referenciado por el _stream_. La nueva posición, medida en bytes desde el principio del archivo, se obtiene sumando el desplazamiento a la posición especificada por consiguiente.
 - `rewind()`: Rebobina el puntero del _stream_ al inicio.
 - `close()`: Cierra el flujo contra escritura.
+
+`getContents()` y la conversión a cadena cargan el contenido restante completo en memoria. Para flujos grandes usa `read()` en bloques y procesa cada bloque antes de leer el siguiente; en streams no bloqueantes una lectura vacía no siempre indica el final.
+
+Un `Stream` no se puede clonar: es propietario del recurso y lo cierra al destruirse, salvo que se haya llamado a `detach()`.
 
 ## Emisor SAPI
 

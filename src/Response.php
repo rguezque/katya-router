@@ -19,6 +19,7 @@ use RuntimeException;
  * The response body is a Stream object that allows reading and writing data.
  * The headers are stored in an HttpHeaders object, and the status code is set to
  * the provided value or defaults to 200 (HTTP OK).
+ * The body stream is positioned after the initial content.
  * 
  * @method void setStatusCode(int $code) Set the HTTP status code
  * @method int getStatusCode() Get the HTTP status code
@@ -80,11 +81,6 @@ class Response {
             }
 
             $written += $bytes_written;
-        }
-
-        if (!rewind($resource)) {
-            fclose($resource);
-            throw new RuntimeException('Unable to rewind the response body stream.');
         }
 
         $this->body = new Stream($resource);

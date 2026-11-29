@@ -24,7 +24,6 @@ use SplFileInfo;
  * @method void stopSection() Stop the currently active section capture and save its content
  * @method void yieldSection(string $name, string $default = '') Output a section content or a default value if it has not been defined
  * @method void extends(string $template) Set the parent template that should wrap the current view
- * @method ViewEngine fetchFragment(string $template, string $name, array $data = []) Add a template fragment fetched as argument, to extend a main view
  * @method ViewEngine addDirectory(string $namespace, string $dir_path) Register a directory to search for templates, under a namespace
  * @method ViewEngine addArgument(string $key, mixed $value) Add an argument to be used in templates
  * @method ViewEngine addArguments(array $data) Add arguments to be used in templates
@@ -95,13 +94,6 @@ class ViewEngine
     private array $real_base_dirs = [];
 
     /**
-     * In-memory cache for resolved template file paths (Performance optimization)
-     *
-     * @var array<string, string>
-     */
-    private array $template_cache = [];
-
-    /**
      * Initialize the template engine
      *
      * @param string $templates_dir Templates directory
@@ -165,11 +157,7 @@ class ViewEngine
 
         try {
             $output = $this->renderTemplate($view, $data);
-            if (!$is_root_render) {
-                return $output;
-            }
-
-            $rendered_layouts = [];
+            $rendered_layouts = [$view];
             while ($this->layout !== null) {
                 $layout = $this->layout;
                 if (in_array($layout, $rendered_layouts, true)) {
@@ -295,30 +283,33 @@ class ViewEngine
         }
         $view = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $view);
 
-        $cache_key = $base_dir . '|' . $view;
+        $real_base_dir = $this->real_base_dirs[$base_dir];
+        $candidate = $base_dir . $view;
+        clearstatcache(true, $candidate);
+        $template_file = realpath($candidate);
+        $base_prefix = rtrim($real_base_dir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
 
-        if (isset($this->template_cache[$cache_key])) {
-            $template_file = $this->template_cache[$cache_key];
-            $real_base_dir = $this->real_base_dirs[$base_dir];
-        } else {
-            $real_base_dir = $this->real_base_dirs[$base_dir] ?? realpath($base_dir);
-            $template_file = realpath($base_dir . $view);
-
-            if ($real_base_dir === false || $template_file === false || !str_starts_with($template_file, $real_base_dir)) {
-                throw new FileNotFoundException(sprintf('The template "%s" was not found', $view));
-            }
-
-            $this->template_cache[$cache_key] = $template_file;
+        if ($template_file === false || !str_starts_with($template_file, $base_prefix)
+            || !is_file($template_file) || !is_readable($template_file)) {
+            throw new FileNotFoundException(sprintf('The template "%s" was not found', $view));
         }
 
         $data = array_merge($this->shared_arguments, $data);
-        extract($data, EXTR_SKIP);
 
         $buffer_level = ob_get_level();
+        $section_count = count($this->section_stack);
         ob_start();
         $this->render_depth++;
         try {
-            include $template_file;
+            (function (): void {
+                extract(func_get_arg(1), EXTR_SKIP);
+                require func_get_arg(0);
+            })->call($this, $template_file, $data);
+
+            if (count($this->section_stack) !== $section_count || ob_get_level() !== $buffer_level + 1) {
+                throw new InvalidArgumentException('The template output buffers or sections are unbalanced');
+            }
+
             $output = ob_get_contents();
             if ($output === false) {
                 throw new InvalidArgumentException('The template output buffer could not be read');
@@ -331,21 +322,6 @@ class ViewEngine
             }
             $this->render_depth--;
         }
-    }
-
-    /**
-     * Add a template fragment fetched as argument, to extend a main view
-     *
-     * @param string $template Template name to fetch
-     * @param string $name variable name for the template fetched
-     * @param array $data Arguments to send for template fetched
-     * @return ViewEngine
-     */
-    public function fetchFragment(string $template, string $name, array $data = []): ViewEngine
-    {
-        $fetched = $this->fetch($template, $data);
-        $this->addArgument($name, $fetched);
-        return $this;
     }
 
     /**
@@ -370,7 +346,7 @@ class ViewEngine
      */
     public function addArguments(array $data): ViewEngine
     {
-        if (array_is_list($data)) {
+        if ($data !== [] && array_is_list($data)) {
             throw new InvalidArgumentException('The arguments must be an associative array');
         }
         $this->shared_arguments = array_merge($this->shared_arguments, $data); // Merge the arguments with the existing ones
@@ -386,7 +362,7 @@ class ViewEngine
      */
     public function setArguments(array $data): ViewEngine
     {
-        if (array_is_list($data)) {
+        if ($data !== [] && array_is_list($data)) {
             throw new InvalidArgumentException('The arguments must be an associative array');
         }
         $this->shared_arguments = $data; // Set the arguments to the new ones

@@ -193,6 +193,76 @@ final class HttpComponentsTest extends TestCase
         $stream->read(0);
     }
 
+    public function testStreamCannotBeClonedAndOriginalRemainsUsable(): void
+    {
+        $stream = new Stream(fopen('php://temp', 'r+'));
+        $stream->write('original');
+
+        try {
+            $copy = clone $stream;
+            self::fail('Cloning must not create another owner of the resource.');
+        } catch (\Error) {
+            $stream->rewind();
+            self::assertSame('original', $stream->getContents());
+        }
+    }
+
+    public function testStreamSizeIsUnknownForSockets(): void
+    {
+        if (!function_exists('stream_socket_pair')) {
+            self::markTestSkipped('Socket pairs are not available.');
+        }
+
+        $pair = stream_socket_pair(STREAM_PF_UNIX, STREAM_SOCK_STREAM, STREAM_IPPROTO_IP);
+        if ($pair === false) {
+            self::markTestSkipped('A socket pair could not be created.');
+        }
+        [$reader, $writer] = $pair;
+        $stream = new Stream($reader);
+        try {
+            fwrite($writer, 'data');
+            self::assertNull($stream->getSize());
+            self::assertSame('data', $stream->read(4));
+        } finally {
+            fclose($writer);
+        }
+    }
+
+    public function testStreamSizeRemainsAvailableAfterTemporaryStreamSpillsToDisk(): void
+    {
+        $stream = new Stream(fopen('php://temp/maxmemory:1', 'r+'));
+        $stream->writeAll('data');
+
+        self::assertSame(4, $stream->getSize());
+    }
+
+    public function testWriteAllHandlesPartialWritesAndReportsNoProgress(): void
+    {
+        ShortWriteStream::reset();
+        stream_wrapper_register('katya-short-write', ShortWriteStream::class);
+        try {
+            $stream = new Stream(fopen('katya-short-write://test', 'w'));
+            self::assertSame(0, $stream->writeAll(''));
+            self::assertSame(9, $stream->writeAll('abcdefghi'));
+            self::assertSame('abcdefghi', ShortWriteStream::$contents);
+
+            ShortWriteStream::reset();
+            ShortWriteStream::$blockAfter = 3;
+            try {
+                $stream->writeAll('remaining');
+                self::fail('A stalled write must throw.');
+            } catch (RuntimeException $exception) {
+                self::assertStringContainsString('wrote 3 of 9 bytes', $exception->getMessage());
+                self::assertSame('rem', ShortWriteStream::$contents);
+            }
+        } finally {
+            if (isset($stream)) {
+                $stream->close();
+            }
+            stream_wrapper_unregister('katya-short-write');
+        }
+    }
+
     public function testRequestBodyIsAReusableStream(): void
     {
         $request = new Request([], [], [], [], [], []);
@@ -206,7 +276,6 @@ final class HttpComponentsTest extends TestCase
     {
         $response = new Response('body', 201, ['X-Test' => 'yes']);
         self::assertSame(201, $response->getStatusCode());
-        self::assertSame('body', $response->body->getContents());
         self::assertSame('body', self::responseBody($response));
         $response->setStatusCode(202);
         $response->clear();
@@ -223,11 +292,25 @@ final class HttpComponentsTest extends TestCase
         new RedirectResponse('/new', 200);
     }
 
+    public function testResponseBodyStartsAfterInitialContentAndCanBeReadAfterRewinding(): void
+    {
+        $response = new Response('Hola');
+        self::assertSame(4, $response->body->tell());
+        self::assertSame(6, $response->body->write(' mundo'));
+        self::assertSame('', $response->body->getContents());
+        $response->body->rewind();
+        self::assertSame('Hola mundo', $response->body->getContents());
+
+        self::assertSame(0, (new Response())->body->tell());
+    }
+
     public function testResponseWritesLargeBodiesInChunks(): void
     {
         $content = str_repeat('response-body-', 1024);
         $response = new Response($content);
 
+        self::assertSame(strlen($content), $response->body->tell());
+        $response->body->rewind();
         self::assertSame($content, $response->body->getContents());
     }
 
@@ -305,5 +388,37 @@ final class HttpComponentsTest extends TestCase
     {
         $response->body->rewind();
         return $response->body->getContents();
+    }
+}
+
+final class ShortWriteStream
+{
+    public mixed $context;
+    public static string $contents = '';
+    public static ?int $blockAfter = null;
+    private static int $calls = 0;
+
+    public static function reset(): void
+    {
+        self::$contents = '';
+        self::$blockAfter = null;
+        self::$calls = 0;
+    }
+
+    public function stream_open(string $path, string $mode, int $options, ?string &$openedPath): bool
+    {
+        return true;
+    }
+
+    public function stream_write(string $data): int
+    {
+        if ((self::$blockAfter !== null && strlen(self::$contents) >= self::$blockAfter)
+            || ++self::$calls % 2 === 0) {
+            return 0;
+        }
+
+        $length = min(3, strlen($data));
+        self::$contents .= substr($data, 0, $length);
+        return $length;
     }
 }
