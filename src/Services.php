@@ -23,7 +23,6 @@ use rguezque\Exception\NotFoundException;
  * 
  * @method Services register(string $alias, Closure $closure) Register services
  * @method Services unregister(string ...$alias) Unregister one or multiple services by name
- * @method Services filter(array $names) Returns a Services instance filtered with only the defined services
  * @method bool has(string $key) Return true if a service exists
  * @method array names() Return the key names of availables services
  * @method int count() Return the count of services
@@ -42,6 +41,7 @@ final class Services {
      * 
      * @param array<string, Closure> $services_array The collection of services
      * @throws InvalidArgumentException When the services array does not comply with the expected structure
+     * @throws BadNameException When a service name is invalid
      */
     public function __construct(array $services_array = []) {
         // Quickly validate if the array is not empty and is a numerically indexed list
@@ -56,9 +56,8 @@ final class Services {
             if(!($service instanceof Closure)) {
                 throw new InvalidArgumentException(sprintf('Error processing service registration for "%s". Each service must be defined within a Closure; got type %s', $name, get_debug_type($service)));
             }
+            $this->register($name, $service);
         }
-
-        $this->services = $services_array;
     }
 
     /**
@@ -72,13 +71,12 @@ final class Services {
      * @throws DuplicityException
      */
     public function register(string $name, Closure $closure): Services {
-        if(strpos($name, ' ')) {
-            throw new BadNameException(sprintf('Whitespaces not allowed in name definition for service "%s".', $name));
+        $has_whitespace = preg_match('/\s/u', $name);
+        if ($name === '' || $has_whitespace !== 0 || is_int(array_key_first([$name => true]))) {
+            throw new BadNameException(sprintf('Invalid service name "%s". Names must be non-empty UTF-8 strings without whitespace and cannot be integer keys.', $name));
         }
 
-        static $reserved_names;
-        $reserved_names ??= get_class_methods(self::class);
-        if(in_array($name, $reserved_names)) {
+        if(method_exists(self::class, $name)) {
             throw new InvalidArgumentException(sprintf('"%s" is a reserved name for an existent property of %s and can\'t be overwrited.', $name, __CLASS__));
         }
 
@@ -134,15 +132,6 @@ final class Services {
     }
 
     /**
-     * Returns a new `Services` object with filtered services
-     * 
-     * @param string[] $names Service names to keep
-     */
-    public function filter(array $names): Services {
-        return new self(array_intersect_key($this->services, array_flip($names)));
-    }
-
-    /**
      * Allow to access the private services. E.g. $services->db()
      * 
      * @param string $name Service name
@@ -171,5 +160,12 @@ final class Services {
         }
 
         return ($this->services[$name])();
+    }
+
+    /**
+     * Check whether a service is registered without invoking it.
+     */
+    public function __isset(string $name): bool {
+        return $this->has($name);
     }
 }

@@ -30,7 +30,6 @@ use rguezque\MiddlewareTrait;
  * @method Route delete(string $path, callable $controller)
  * @method Route options(string $path, callable $controller)
  * @method Group before(MiddlewareInterface $middleware)
- * @method Group useServices(string ...$names)
  */
 class Group {
 
@@ -56,13 +55,6 @@ class Group {
      * @var Closure
      */
     private Closure $closure;
-
-    /**
-     * List of services to use for this routes group
-     * 
-     * @var string[]
-     */
-    private array $services_names = [];
 
     /**
      * Create route group
@@ -183,17 +175,6 @@ class Group {
     }
 
     /**
-     * Specify the services to use in this route
-     * 
-     * @param string ...$names Service names separated by comma
-     * @return Group
-     */
-    public function useServices(string ...$names): Group {
-        $this->services_names = $names;
-        return $this;
-    }
-
-    /**
      * Allow exec the class like a function
      */
     public function __invoke() {
@@ -201,7 +182,7 @@ class Group {
     }
 
     /**
-     * Apply group settings (middleware and services) to a route.
+     * Apply group middleware to a route.
      * 
      * @param Route $route The Route object
      * @return Route The processed Route object
@@ -214,11 +195,6 @@ class Group {
             }
         }
 
-        // Inherits services assigned from the group to the routes, only if the routes do not have services explicitly assigned
-        if (!empty($this->services_names) && empty($route->getRouteServices())) {
-            $route->useServices(...$this->services_names);
-        }
-        
         return $route;
     }
 }

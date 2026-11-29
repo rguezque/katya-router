@@ -23,8 +23,6 @@ use rguezque\MiddlewareTrait;
  * @method string getMethod() Return the route method
  * @method callable getController() Return controller
  * @method Route before(MiddlewareInterface $middleware) Add a middleware for the route
- * @method Route useServices(string ...$names) Specify the services names to use in this route
- * @method array getRouteServices() Return the list of service names for this route
  */
 final class Route {
 
@@ -51,13 +49,6 @@ final class Route {
      */
     private $controller;
 
-    /**
-     * List of lot of services to use for this route
-     * 
-     * @var string[]
-     */
-    private array $services_names = [];
- 
     /**
      * Create route
      * 
@@ -96,26 +87,6 @@ final class Route {
      */
     public function getController(): callable {
         return $this->controller;
-    }
-
-    /**
-     * Specify the services to use in this route
-     * 
-     * @param string ...$names Service names separated by comma
-     * @return Route
-     */
-    public function useServices(string ...$names): Route{
-        $this->services_names = $names;
-        return $this;
-    }
-
-    /**
-     * Return the list of service names for this route
-     * 
-     * @return string[]
-     */
-    public function getRouteServices(): array {
-        return $this->services_names;
     }
 
  }

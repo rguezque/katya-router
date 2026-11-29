@@ -19,7 +19,7 @@ use rguezque\Services;
 
 final class ServicesCorsTest extends TestCase
 {
-    public function testServicesRegisterResolveFilterAndRemoveEntries(): void
+    public function testServicesRegisterResolveAndRemoveEntries(): void
     {
         $services = new Services(['db' => static fn(string $name = ''): string => 'db:' . $name]);
         self::assertTrue($services->has('db'));
@@ -30,7 +30,6 @@ final class ServicesCorsTest extends TestCase
 
         $services->register('cache', static fn(): string => 'cache');
         self::assertSame(['db', 'cache'], $services->names());
-        self::assertSame(['cache'], $services->filter(['cache', 'missing'])->names());
         self::assertSame($services, $services->unregister('db', 'missing'));
         self::assertFalse($services->has('db'));
         self::assertSame(1, $services->count());
@@ -65,6 +64,76 @@ final class ServicesCorsTest extends TestCase
 
         $this->expectException(InvalidArgumentException::class);
         $services->register('register', static fn(): null => null);
+    }
+
+    public function testServicesValidateNamesInConstructorAndRegister(): void
+    {
+        $factory = static fn(): string => 'value';
+        foreach (['', ' leading', 'bad name', "tab\tname", "unicode\u{00a0}space", "\xff"] as $name) {
+            try {
+                (new Services())->register($name, $factory);
+                self::fail('Invalid names must be rejected by register.');
+            } catch (BadNameException) {
+                self::assertTrue(true);
+            }
+
+            try {
+                new Services([$name => $factory]);
+                self::fail('Invalid names must be rejected by the constructor.');
+            } catch (BadNameException) {
+                self::assertTrue(true);
+            }
+        }
+
+        foreach (['COUNT', '__IsSeT'] as $name) {
+            try {
+                (new Services())->register($name, $factory);
+                self::fail('Reserved names must be rejected case-insensitively.');
+            } catch (InvalidArgumentException) {
+                self::assertTrue(true);
+            }
+
+            try {
+                new Services([$name => $factory]);
+                self::fail('The constructor must reject reserved names.');
+            } catch (InvalidArgumentException) {
+                self::assertTrue(true);
+            }
+        }
+
+        try {
+            (new Services())->register('42', $factory);
+            self::fail('Integer-like names must be rejected.');
+        } catch (BadNameException) {
+            self::assertTrue(true);
+        }
+
+        try {
+            new Services(['42' => $factory]);
+            self::fail('Integer keys must be rejected by the constructor.');
+        } catch (InvalidArgumentException) {
+            self::assertTrue(true);
+        }
+
+        $services = (new Services())->register('042', $factory);
+        self::assertSame('value', $services->{'042'}());
+    }
+
+    public function testIssetChecksRegistrationWithoutInvokingServices(): void
+    {
+        $calls = 0;
+        $services = new Services([
+            'nullable' => static function () use (&$calls): ?string {
+                $calls++;
+                return null;
+            },
+        ]);
+
+        self::assertTrue(isset($services->nullable));
+        self::assertFalse(isset($services->missing));
+        self::assertSame(0, $calls);
+        self::assertTrue(empty($services->nullable));
+        self::assertSame(1, $calls);
     }
 
     public function testCorsAllowsConfiguredOriginAndBuildsPreflightHeaders(): void

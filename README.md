@@ -260,7 +260,7 @@ $katya->group('/foo', function(Group $group) {
 
     $group->get('/baz', function(Request $request, Services $service) {
         // Registrado previamente como un servicio
-        $template = $services->view->fetch('welcome')
+        $template = $service->view->fetch('welcome');
         return new HtmlResponse($template);
     });
 });
@@ -629,13 +629,15 @@ $session->get('nombre');
 
 La clase `Services` sirve para registrar servicios que se utilizarán en todo el proyecto. Con el método `Services::register` agregamos un servicio, este recibe 2 parámetros, un nombre y una función anónima. Para quitar un servicio `Services::unregister` recibe el nombre del servicio (o servicios, separados por coma) a eliminar.
 
-Para asignarlos al router se envía el objeto `Services` a través del método `Katya::setServices`, a partir de aquí, cada controlador recibirá como tercer argumento la instancia de `Services`. Un servicio es invocado como si fuera un método más de la clase o bien como si fuera un atributo en contexto de objeto.
+Para asignarlos al router se envía el objeto `Services` a través del método `Katya::setServices`, a partir de aquí, cada controlador recibirá como segundo argumento la instancia de `Services`. Un servicio es invocado como si fuera un método más de la clase o bien como si fuera un atributo en contexto de objeto.
 
-Opcionalmente se puede filtrar que servicios en específico serán utilizados en una ruta o grupo de rutas con `Route::useServices` y `Group::useServices` respectivamente. Este método recibe los nombres de los servicios, separados por comas.
+Todas las rutas y grupos reciben la misma colección de servicios. La colección no limita el acceso a un subconjunto por ruta.
 
-Si se especifican servicios para un grupo, estos se heredan a sus rutas, excepto en aquellas rutas que tengan explicitamente definidos los servicios que utilizarán.
+Los nombres deben ser cadenas UTF-8 no vacías, sin espacios en blanco y que no se conviertan en claves enteras de PHP. No pueden coincidir con métodos de `Services`, independientemente de las mayúsculas.
 
-Para verificar si un servicio existe se usa `Services::has` (se envía como argumento el nombre del servicio) y `Services::names` devuelve un array con los nombres de todos los servicios disponibles.
+Para verificar si un servicio está registrado se usa `Services::has` o `isset($services->nombre)`; ninguno ejecuta su closure, incluso si esta devuelve `null`. `Services::names` devuelve los nombres registrados.
+
+Las closures se ejecutan en cada acceso; no se crean servicios que no se utilicen. Si un servicio costoso debe reutilizarse, puede conservarse dentro de la closure, como en el ejemplo. En procesos de larga duración, evita compartir así datos específicos de una petición.
 
 ```php
 require __DIR__.'/vendor/autoload.php';
@@ -649,10 +651,7 @@ $services = new Services;
 $services->register('view', static function() {
     static $view = null;
     if ($view === null) {
-        $view = new ViewEngine(
-            templates_dir: __DIR__.'/views',
-            cache_dir: __DIR__.'/views/cache'
-        );
+        $view = new ViewEngine(__DIR__.'/views');
     }
     return $view;
 });
@@ -665,7 +664,7 @@ $router->setServices($services);
 $router->get('/', function(Request $request, Services $service) {
     $view = $service->view(); // o bien en contexto de objeto: $service->view
     return new HtmlResponse($view->fetch('home.php'));
-})->useServices('view'); // Solamente recibirá el servicio 'view'
+});
 ```
 
 ## Conexión a la base de datos

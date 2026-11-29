@@ -20,7 +20,7 @@ use UnexpectedValueException;
 
 final class RouteTest extends TestCase
 {
-    public function testRouteStoresDefinitionAndSupportsMiddlewareAndServices(): void
+    public function testRouteStoresDefinitionAndSupportsMiddleware(): void
     {
         $controller = static fn(): Response => new Response('ok');
         $route = new Route('get', '/items', $controller);
@@ -38,8 +38,6 @@ final class RouteTest extends TestCase
         self::assertSame($route, $route->before($middleware));
         self::assertSame([$middleware], $route->getMiddlewares());
         self::assertTrue($route->hasMiddlewares());
-        self::assertSame($route, $route->useServices('db', 'cache'));
-        self::assertSame(['db', 'cache'], $route->getRouteServices());
     }
 
     public function testRouterMatchesParameterizedRouteAndRunsMiddlewareInOrder(): void
@@ -198,7 +196,7 @@ final class RouteTest extends TestCase
         $router->run(self::request('GET', '/route'));
     }
 
-    public function testGroupsApplyPrefixMiddlewareAndInheritedServices(): void
+    public function testGroupsApplyPrefixMiddlewareAndServices(): void
     {
         $router = new Katya('/');
         $services = new Services(['db' => static fn(): string => 'database']);
@@ -214,7 +212,7 @@ final class RouteTest extends TestCase
                 return new Response($request->getParams()->get('middleware') . ':' . $services->db());
             });
         });
-        $group->before($middleware)->useServices('db');
+        $group->before($middleware);
 
         $response = $router->run(self::request('GET', '/api/items'));
 
@@ -233,23 +231,32 @@ final class RouteTest extends TestCase
         self::assertSame('options', self::responseBody($router->run(self::request('OPTIONS', '/api/options'))));
     }
 
-    public function testExplicitRouteServicesOverrideGroupServices(): void
+    public function testGroupedRoutesReceiveAllServicesWithoutResolvingThem(): void
     {
         $router = new Katya('/');
-        $router->setServices(new Services([
-            'group' => static fn(): string => 'group',
-            'route' => static fn(): string => 'route',
-        ]));
-        $router->group('/api', static function (Group $group): void {
-            $group->useServices('group');
-            $group->get('/items', static function (Request $request, Services $services): Response {
-                return new Response(implode(',', $services->names()));
-            })->useServices('route');
+        $calls = 0;
+        $services = new Services([
+            'first' => static function () use (&$calls): string {
+                $calls++;
+                return 'first';
+            },
+            'second' => static function () use (&$calls): string {
+                $calls++;
+                return 'second';
+            },
+        ]);
+        $router->setServices($services);
+        $router->group('/api', static function (Group $group) use ($services): void {
+            $group->get('/items', static function (Request $request, Services $provided) use ($services): Response {
+                self::assertSame($services, $provided);
+                return new Response(implode(',', $provided->names()));
+            });
         });
 
         $response = $router->run(self::request('GET', '/api/items'));
 
-        self::assertSame('route', self::responseBody($response));
+        self::assertSame('first,second', self::responseBody($response));
+        self::assertSame(0, $calls);
     }
 
     public function testHaltCarriesItsResponse(): void

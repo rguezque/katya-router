@@ -319,10 +319,7 @@ class Katya
                 array_shift($arguments);
                 $request = $request->withParams($arguments);
                 $services = $this->services;
-                
-                // Filter the services for route
-                if ([] !== $route->getRouteServices() && null !== $services) $services = $services->filter($route->getRouteServices());
-                
+
                 // Controller wrapped
                 $controller = $route->getController();
                 if (!is_null($services)) {
