@@ -32,6 +32,8 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
     /** @var int Default port */
     private const DEFAULT_PORT = 3306;
 
+    private const BLOB_CHUNK_SIZE = 8192;
+
     /** @var bool Indicates whether this instance has already started a transaction. */
     private bool $in_transaction = false;
 
@@ -107,6 +109,36 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
                 $this->errno ?: 500
             );
         }
+    }
+
+    public function begin_transaction(int $flags = 0, ?string $name = null): bool
+    {
+        $started = parent::begin_transaction($flags, $name);
+        if ($started) {
+            $this->in_transaction = true;
+        }
+
+        return $started;
+    }
+
+    public function commit(int $flags = 0, ?string $name = null): bool
+    {
+        $committed = parent::commit($flags, $name);
+        if ($committed) {
+            $this->in_transaction = false;
+        }
+
+        return $committed;
+    }
+
+    public function rollback(int $flags = 0, ?string $name = null): bool
+    {
+        $rolled_back = parent::rollback($flags, $name);
+        if ($rolled_back) {
+            $this->in_transaction = false;
+        }
+
+        return $rolled_back;
     }
 
     /**
@@ -283,7 +315,6 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
         if ($this->begin_transaction() === false) {
             throw new RuntimeException('Failed to start transaction with mysqli.');
         }
-        $this->in_transaction = true;
     }
 
     /**
@@ -292,12 +323,11 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
     private function commitThis(): void
     {
         if (!$this->in_transaction) {
-            return;
+            throw new LogicException('The MySQLi transaction ended before the callback completed.');
         }
         if ($this->commit() === false) {
             throw new RuntimeException('Could not commit with mysqli.');
         }
-        $this->in_transaction = false;
     }
 
     /**
@@ -313,7 +343,6 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
         if ($this->rollback() === false) {
             throw new RuntimeException('Could not rollback with mysqli.');
         }
-        $this->in_transaction = false;
     }
 
     /**
@@ -400,6 +429,7 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
         try {
             if ($values !== []) {
                 $bind_types = '';
+                $blob_values = [];
                 foreach ($values as $index => $value) {
                     $column = $parameter_columns[$index];
                     $type = $types[$column] ?? match (true) {
@@ -409,6 +439,17 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
                         is_float($value) => self::PARAM_FLOAT,
                         default => self::PARAM_STR,
                     };
+                    if ($type === self::PARAM_BLOB) {
+                        if ($value !== null && !is_string($value)) {
+                            throw new InvalidArgumentException(
+                                sprintf('The BLOB value for column "%s" must be a string or null.', $column)
+                            );
+                        }
+                        if (is_string($value)) {
+                            $blob_values[$index] = $value;
+                            $values[$index] = '';
+                        }
+                    }
                     $bind_types .= match ($type) {
                         self::PARAM_INT, self::PARAM_BOOL => 'i',
                         self::PARAM_FLOAT => 'd',
@@ -425,6 +466,16 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
 
                 if (!call_user_func_array([$statement, 'bind_param'], $bind_parameters)) {
                     throw new RuntimeException(sprintf('Failed to bind %s parameters with MySQLi.', $operation));
+                }
+
+                foreach ($blob_values as $index => $blob) {
+                    $length = strlen($blob);
+                    for ($offset = 0; $offset < $length; $offset += self::BLOB_CHUNK_SIZE) {
+                        $chunk = substr($blob, $offset, self::BLOB_CHUNK_SIZE);
+                        if (!$statement->send_long_data($index, $chunk)) {
+                            throw new RuntimeException(sprintf('Failed to send BLOB data for %s statement with MySQLi.', $operation));
+                        }
+                    }
                 }
             }
 

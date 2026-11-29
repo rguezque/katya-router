@@ -773,7 +773,7 @@ Se pueden definir opciones de conexión de manera directa, ya que por su natural
 // Para este caso se utiliza PDO, definido previamente en la variable DB_DRIVER en el .env
 $db = rguezque\Database\Connection::autoConnect([
     PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-    PDO::ATTR_EMULATE_PREPARES   => true,
+    PDO::ATTR_EMULATE_PREPARES   => false, // Valor predeterminado; actívalo solo si necesitas compatibilidad.
 ])
 
 // Ejemplo con mysqli

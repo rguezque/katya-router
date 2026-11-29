@@ -179,7 +179,7 @@ final class Connection
             [
                 PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_EMULATE_PREPARES   => true,
+                PDO::ATTR_EMULATE_PREPARES   => false,
                 PDO::ATTR_STRINGIFY_FETCHES  => false,
             ],
             $params['options']
@@ -255,6 +255,12 @@ final class Connection
 
         $socket = trimmed_string_or_null($params['unix_socket'] ?? null);
         $host = trimmed_string_or_default($params['host'] ?? null, self::DEFAULT_HOST);
+        if (preg_match('/[;\x00-\x20\x7f]/', $host)) {
+            throw new InvalidArgumentException(
+                'Invalid "host" parameter; it contains characters that are not valid in a database host.',
+                400
+            );
+        }
 
         // Evaluates whether a unix socket is used and that the "host" is "localhost"
         // in the case of a mysqli connection

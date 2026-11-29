@@ -85,9 +85,14 @@ final class DsnParser
             parse_str($dsn['query'], $segments);
         }
 
+        $host = normalize_host($dsn['host'] ?? null, Connection::DEFAULT_HOST);
+        if (preg_match('/[;\x00-\x20\x7f]/', $host)) {
+            throw new InvalidArgumentException('Invalid database host in URL.', 400);
+        }
+
         $params = [
             'driver'      => self::SCHEME_ALIASES[$scheme],
-            'host'        => normalize_host($dsn['host'] ?? null, Connection::DEFAULT_HOST),
+            'host'        => $host,
             'port'        => normalize_port($dsn['port'] ?? null, Connection::DEFAULT_PORT),
             'db_name'     => normalize_path($dsn['path'] ?? null),
             'charset'     => trimmed_string_or_default($segments['charset'] ?? null, Connection::DEFAULT_CHARSET),

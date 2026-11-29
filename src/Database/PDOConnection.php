@@ -37,7 +37,7 @@ final class PDOConnection extends PDO implements ConnectionInterface
      * @param ?string $unix_socket Connection socket. If defined, `$host` will be ignored.
      * @param string $charset Defines the character encoding that will be used to send and receive data between PHP and the database.
      * @param array<int|string, int|string|bool> $options Connection options.
-     * @throws InvalidArgumentException If db_name or charset contain invalid characters.
+     * @throws InvalidArgumentException If a connection DSN component contains invalid characters.
      */
     public function __construct(
         string $db_name,
@@ -58,9 +58,10 @@ final class PDOConnection extends PDO implements ConnectionInterface
         self::validateIdentifier($charset, 'charset');
 
         if ($unix_socket !== null) {
-            self::validateIdentifier($unix_socket, 'unix_socket');
+            self::validateDsnComponent($unix_socket, 'unix_socket', true);
             $dsn = sprintf('mysql:unix_socket=%s;dbname=%s;charset=%s', $unix_socket, $db_name, $charset);
         } else {
+            self::validateDsnComponent($host, 'host');
             $dsn = sprintf('mysql:host=%s;port=%d;dbname=%s;charset=%s', $host, $port, $db_name, $charset);
         }
 
@@ -392,7 +393,7 @@ final class PDOConnection extends PDO implements ConnectionInterface
         }
         if (!$this->inTransaction()) {
             $this->in_transaction = false;
-            return;
+            throw new LogicException('The PDO transaction ended before the callback completed.');
         }
         if ($this->commit() === false) {
             throw new RuntimeException('Could not commit with PDO.');
@@ -467,6 +468,20 @@ final class PDOConnection extends PDO implements ConnectionInterface
                     'The "%s" parameter contains invalid characters. Only letters, numbers, underscores and hyphens are allowed.',
                     $field
                 ),
+                400
+            );
+        }
+    }
+
+    /**
+     * Validate values interpolated into the semicolon-delimited PDO MySQL DSN.
+     */
+    private static function validateDsnComponent(string $value, string $field, bool $allowWhitespace = false): void
+    {
+        $pattern = $allowWhitespace ? '/[;\x00-\x1f\x7f]/' : '/[;\x00-\x20\x7f]/';
+        if ('' === $value || preg_match($pattern, $value)) {
+            throw new InvalidArgumentException(
+                sprintf('The "%s" parameter is not valid for a PDO MySQL DSN.', $field),
                 400
             );
         }

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests;
 
 use InvalidArgumentException;
+use PDOException;
 use PHPUnit\Framework\TestCase;
 use rguezque\Contract\ConnectionInterface;
 use rguezque\Contract\ModelInterface;
@@ -53,7 +54,7 @@ final class DatabaseTest extends TestCase
         self::assertSame(3307, $pdo_mysql['port']);
         self::assertSame('app', $pdo_mysql['db_name']);
 
-        foreach (['', 'postgres://localhost/app'] as $url) {
+        foreach (['', 'postgres://localhost/app', 'mysql://bad;host/app', 'mysql://bad%20host/app'] as $url) {
             try {
                 (new DsnParser())->parse($url);
                 self::fail('Expected invalid DSNs to be rejected.');
@@ -93,6 +94,7 @@ final class DatabaseTest extends TestCase
             ['driver' => 'postgres'],
             ['driver' => 'pdomysql', 'db_name' => 'bad name'],
             ['driver' => 'pdomysql', 'charset' => 'utf8;DROP'],
+            ['driver' => 'pdomysql', 'host' => 'localhost;dbname=other'],
             ['driver' => 'mysqli', 'unix_socket' => '/tmp/mysql.sock', 'host' => 'db.example.test'],
             ['driver' => 'pdomysql', 'options' => 'invalid'],
         ] as $params) {
@@ -179,6 +181,30 @@ final class DatabaseTest extends TestCase
         }
     }
 
+    public function testPdoAdapterAcceptsUnixSocketPathsAndRejectsDsnSeparators(): void
+    {
+        if (!extension_loaded('pdo_mysql')) {
+            self::markTestSkipped('PDO MySQL driver is not installed.');
+        }
+
+        try {
+            new PDOConnection(
+                'app',
+                host: 'localhost',
+                unix_socket: '/tmp/katya-router-missing.sock'
+            );
+        } catch (PDOException) {
+            self::assertTrue(true);
+        }
+
+        try {
+            new PDOConnection('app', host: 'localhost;dbname=other');
+            self::fail('PDO DSN separators in the host must be rejected.');
+        } catch (InvalidArgumentException) {
+            self::assertTrue(true);
+        }
+    }
+
     public function testMysqliAdapterValidatesIdentifiersBeforeConnecting(): void
     {
         if (!extension_loaded('mysqli')) {
@@ -191,6 +217,15 @@ final class DatabaseTest extends TestCase
         } catch (InvalidArgumentException) {
             self::assertTrue(true);
         }
+    }
+
+    public function testMysqliCommitRejectsATransactionEndedBeforeCallbackCompletion(): void
+    {
+        $mysqli = (new \ReflectionClass(MysqliConnection::class))->newInstanceWithoutConstructor();
+        $commit = new \ReflectionMethod(MysqliConnection::class, 'commitThis');
+
+        $this->expectException(\LogicException::class);
+        $commit->invoke($mysqli);
     }
 }
 
