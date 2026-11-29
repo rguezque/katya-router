@@ -278,7 +278,10 @@ final class Request
      */
     public function getHeaderLine(string $name, string $default = ''): string
     {
-        return $this->getAllHeaders()->get($name, $default);
+        $headers = $this->getAllHeaders()->all();
+        $key = $this->findHeaderKey($headers, $name);
+
+        return null === $key ? $default : $headers[$key];
     }
 
     /**
@@ -322,12 +325,12 @@ final class Request
     }
 
     /**
-     * Returns the HTTP request method safely.
+     * Returns the normalized HTTP request method.
      *
-     * Validates the method against a whitelist of standard HTTP methods.
-     * Defaults to 'GET' if the method is missing or not recognized.
+     * Defaults to 'GET' if the method is missing. Other methods are preserved
+     * so the router can explicitly reject methods it does not support.
      *
-     * @return string The uppercase HTTP method (GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS).
+     * @return string The uppercase HTTP method.
      */
     public function getRequestMethod(): string
     {
@@ -348,7 +351,7 @@ final class Request
             }
         }
 
-        return in_array($method, $allowedMethods, true) ? $method : 'GET';
+        return $method;
     }
 
     /**
@@ -370,22 +373,36 @@ final class Request
 
         $clone = clone $this;
 
-        // Obtain the current headers Parameters object (lazy loaded)
-        $headers = $clone->getAllHeaders();
+        $headerValues = $clone->getAllHeaders()->all();
+        $existingKey = $this->findHeaderKey($headerValues, $name);
 
-        // If the header already exists, concatenate the new value with a comma
-        if ($headers->has($name)) {
-            $existing = $headers->get($name);
-            $value = $existing . ', ' . $value;
+        if (null !== $existingKey) {
+            $value = $headerValues[$existingKey] . ', ' . $value;
+            $name = (string) $existingKey;
         }
 
-        // Update the header in the Parameters object
-        $headers->set($name, $value);
-
-        // Reassign the modified Parameters object to the clone's cache
-        $clone->headers_object = $headers;
+        $clone->headers_object = new Parameters($headerValues);
+        $clone->headers_object->set($name, $value);
 
         return $clone;
+    }
+
+    /**
+     * Find a header key without regard to its capitalization.
+     *
+     * @param array $headers
+     * @param string $name
+     * @return int|string|null
+     */
+    private function findHeaderKey(array $headers, string $name): int|string|null
+    {
+        foreach ($headers as $key => $_) {
+            if (strcasecmp((string) $key, trim($name)) === 0) {
+                return $key;
+            }
+        }
+
+        return null;
     }
 
     /**
@@ -427,6 +444,7 @@ final class Request
         $clone = clone $this;
         $clone->server = $server;
         $clone->server_object = null;
+        $clone->uri_object = null;
         return $clone;
     }
 

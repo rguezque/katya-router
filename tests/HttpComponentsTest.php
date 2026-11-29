@@ -73,10 +73,10 @@ final class HttpComponentsTest extends TestCase
         self::assertSame('items?a=1', Request::buildQuery(' items ', ['a' => 1]));
     }
 
-    public function testRequestNormalizesUnknownMethodsAndSupportsMethodOverride(): void
+    public function testRequestPreservesUnknownMethodsAndSupportsMethodOverride(): void
     {
         $request = new Request([], [], ['REQUEST_METHOD' => 'TRACE'], [], [], []);
-        self::assertSame('GET', $request->getRequestMethod());
+        self::assertSame('TRACE', $request->getRequestMethod());
 
         $overridden = $request->withServer(['REQUEST_METHOD' => 'POST'])
             ->withAddedHeader('X-HTTP-Method-Override', ' patch ');
@@ -89,13 +89,27 @@ final class HttpComponentsTest extends TestCase
     public function testRequestHeaderCloningAndQueryStringWithoutParams(): void
     {
         $request = new Request([], [], ['REQUEST_METHOD' => 'GET'], [], [], []);
-        $changed = $request->withAddedHeader('X-Test', 'one')->withAddedHeader('X-Test', 'two');
+        $request->getAllHeaders();
+        $first = $request->withAddedHeader('x-test', 'one');
+        $changed = $first->withAddedHeader('X-Test', 'two');
 
+        self::assertSame('one', $first->getHeaderLine('X-TEST'));
         self::assertSame('one, two', $changed->getHeaderLine('X-Test'));
         self::assertSame('', $request->getHeaderLine('X-Test'));
         self::assertSame('/path', Request::buildQuery('/path', []));
         $this->expectException(InvalidArgumentException::class);
         $request->withAddedHeader('', 'value');
+    }
+
+    public function testWithServerInvalidatesCachedUri(): void
+    {
+        $request = new Request([], [], ['REQUEST_URI' => '/before'], [], [], []);
+        self::assertSame('/before', $request->getUri()->getPath());
+
+        $changed = $request->withServer(['REQUEST_URI' => '/after']);
+
+        self::assertSame('/before', $request->getUri()->getPath());
+        self::assertSame('/after', $changed->getUri()->getPath());
     }
 
     public function testUriParsesAuthorityPathQueryAndFragment(): void
