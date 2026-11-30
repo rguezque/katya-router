@@ -154,7 +154,11 @@ El router acepta un prefijo global, este se aplica a cada una de las rutas que s
 $katya = new Katya('/nombre_directorio_base');
 ```
 
+Las rutas literales tienen prioridad sobre las rutas con comodines para el mismo método. Entre rutas con comodines se usa el orden de registro. Las rutas literales se buscan por índice; las rutas con comodines se prueban en orden.
+
 El router puede lanzar `RouteNotFoundException` cuando no se encuentra una ruta, `UnsupportedRequestMethodException` cuando el método de petición no está soportado, `UnexpectedValueException` cuando el controlador no devuelve un `Response` y `DuplicityException` si se registran rutas duplicadas con el mismo método y ruta. La validación de duplicados ocurre al ejecutar `run`. Utiliza bloques `try-catch` para atraparlas y manejar el `Response` apropiado.
+
+Al registrar un patrón inválido se lanza `InvalidArgumentException`; si PCRE falla durante una búsqueda, se lanza `RuntimeException`. Si falla la definición de un grupo, el router descarta las rutas y grupos que esa definición haya agregado para permitir un reintento; no revierte efectos externos de la closure.
 
 **Detener el router**
 
@@ -271,6 +275,11 @@ $katya->group('/foo', function(Group $group) {
 Los _wildcards_ son parámetros definidos en la ruta. El router busca las coincidencias de acuerdo a la petición y los envía como argumentos al controlador de ruta a través del objeto `Request`, estos argumentos son recuperados con el método `Request::getParams` que devuelve por default un objeto `Parameters` donde cada clave se corresponde con el mismo nombre de los _wildcards_. El argumento por default de esté método es `Request::PARAMS_ASSOC` el cual indica que el _array_ de parámetros tiene índices nombrados correspondientes a los _wildcards_ y no numéricos.
 
 Los _wildcards_ permiten la definición de `regex` opcionales para hacer más estrictas las rutas.
+Los nombres deben comenzar con una letra ASCII o `_`, contener solo letras ASCII, números o `_` y tener como máximo 32 caracteres. Las expresiones pueden incluir cuantificadores como `\d{2,4}`; se validan al registrar la ruta.
+
+El router separa la URI en segmentos antes de decodificarlos. Una barra codificada (`%2F`) permanece dentro de su segmento durante la búsqueda y se entrega como `/` en el parámetro, sin doble decodificación. El servidor web o proxy puede rechazar barras codificadas antes de que lleguen a PHP. Al evaluar restricciones regex, las barras y los signos de porcentaje dentro de un segmento se representan como `%2F` y `%25`, respectivamente; los demás caracteres se decodifican antes de la coincidencia.
+
+Valida los parámetros antes de usarlos como rutas de archivos o identificadores: un parámetro puede contener una barra decodificada.
 
 ```php
 // Si `edad` no es un número entero, arrojará una excepción `RouteNotFoundException`
@@ -294,18 +303,7 @@ El objeto `Parameters` tiene los siguientes métodos:
 - `keys()`: Devuelve una lista con los nombres de todos los parámetros.
 - `gettype(string $key)`: Devuelve el tipo de dato o nombre de objeto de un parámetro.
 
-Si los _wildcards_ fueron definidos como expresiones regulares puras, envía el argumento `Request::PARAMS_NUM` el cual devuelve un _array_ lineal con los valores de las coincidencias encontradas.
-
-```php
-$katya->get('/hola/(\w+)/(\w+)/(\d+)', function(Request $request) {
-    $params = $request->getParams(Request::PARAMS_NUM); // Devuelve un array lineal
-    list($nombre, $apellido, $edad) = $params;
-    return new Response(sprintf('Hola %s %s, tu edad recibida es: %d', $nombre, $apellido, $edad));
-});
-```
-
-> [!IMPORTANT]
-> Evita mezclar parámetros nombrados y expresiones regulares en la misma definición de una ruta, pues no podrás recuperar por nombre los que hayan sido definidos como _regex_. En todo caso si esto sucede, envía el argumento `Request::PARAMS_BOTH` para recuperar un **_array_** con todos los parámetros en el orden que hayan sido definidos en la ruta.
+Las expresiones regulares solo se interpretan dentro de comodines nombrados; el resto de la ruta es literal. Para recuperar las capturas numéricas usa `Request::PARAMS_NUM`, o `Request::PARAMS_BOTH` para obtener tanto las nombradas como las numéricas.
 
 ## Vistas
 

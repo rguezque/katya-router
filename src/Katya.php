@@ -11,6 +11,9 @@ declare(strict_types=1);
 namespace rguezque;
 
 use Closure;
+use InvalidArgumentException;
+use RuntimeException;
+use Throwable;
 use rguezque\Exception\{
     DuplicityException,
     HaltException,
@@ -85,6 +88,12 @@ class Katya
     /** @var array<int, string> Compiled route patterns keyed by route object ID */
     private array $route_patterns = [];
 
+    /** @var array<string, array<string, Route>> Literal routes indexed by method and path */
+    private array $literal_routes = [];
+
+    /** @var array<string, list<Route>> Parameterized routes in registration order */
+    private array $dynamic_routes = [];
+
     /** @var bool Whether duplicate route validation is current */
     private bool $routes_validated = false;
 
@@ -106,7 +115,7 @@ class Katya
         // Default router basepath
         $this->basepath = isset($basepath)
             ? str_path($basepath)
-            : rtrim(str_replace(['\\', ' '], ['/', '%20'], dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/\\');
+            : rtrim(str_replace('\\', '/', rawurldecode(dirname($_SERVER['SCRIPT_NAME'] ?? '/'))), '/\\');
     }
 
     /**
@@ -128,6 +137,7 @@ class Katya
      * @param callable $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http request method isn't supported
+     * @throws InvalidArgumentException When a route pattern is invalid
      */
     public function get(string $path, callable $controller): Route
     {
@@ -220,6 +230,7 @@ class Katya
      * @param callable $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http request method isn't supported
+     * @throws InvalidArgumentException When a route pattern is invalid
      */
     public function route(string $verb, string $path, callable $controller): Route
     {
@@ -229,8 +240,16 @@ class Katya
             throw new UnsupportedRequestMethodException(sprintf('The HTTP method %s isn\'t allowed in route definition "%s".', $verb, $path));
         }
         $route = new Route($verb, $path, $controller);
+        $full_path = str_path($this->basepath . $route->getPath());
+        [$pattern, $has_wildcards] = $this->getPattern($full_path);
         $this->routes[$verb][] = $route;
-        $this->route_patterns[spl_object_id($route)] = $this->getPattern($this->basepath . $route->getPath());
+        if ($has_wildcards) {
+            $this->route_patterns[spl_object_id($route)] = $pattern;
+            $this->dynamic_routes[$verb][] = $route;
+        } else {
+            $literal_path = str_replace('%', '%25', $full_path);
+            $this->literal_routes[$verb][$literal_path] ??= $route;
+        }
         $this->routes_validated = false;
         return $route;
     }
@@ -257,7 +276,27 @@ class Katya
     private function processGroups(): void
     {
         while (isset($this->groups[$this->processed_groups])) {
-            $this->groups[$this->processed_groups]();
+            $previous = [
+                $this->routes,
+                $this->route_patterns,
+                $this->literal_routes,
+                $this->dynamic_routes,
+                $this->groups,
+                $this->routes_validated,
+            ];
+            try {
+                $this->groups[$this->processed_groups]();
+            } catch (Throwable $exception) {
+                [
+                    $this->routes,
+                    $this->route_patterns,
+                    $this->literal_routes,
+                    $this->dynamic_routes,
+                    $this->groups,
+                    $this->routes_validated,
+                ] = $previous;
+                throw $exception;
+            }
             $this->processed_groups++;
         }
     }
@@ -305,51 +344,63 @@ class Katya
                 ]
             ]);
         }
-        $request_uri = rawurldecode(strtok($request->getRequestUri(), '?'));
+        // Keep encoded slashes inside their original segment and avoid double-decoding percent signs.
+        $request_uri = implode('/', array_map(
+            static fn(string $segment): string => str_replace(
+                ['%', '/'],
+                ['%25', '%2F'],
+                rawurldecode($segment)
+            ),
+            explode('/', strtok($request->getRequestUri(), '?'))
+        ));
         $request_method = $request->getRequestMethod();
         if (!in_array($request_method, self::SUPPORTED_VERBS)) {
             throw new UnsupportedRequestMethodException(sprintf('The HTTP method %s isn\'t supported by router.', $request_method));
         }
         // Trailing slash no matters
         $request_uri = '/' !== $request_uri ? remove_trailing_slash($request_uri) : $request_uri;
-        // Select the routes collection according to the http request method
-        $routes = $this->routes[$request_method] ?? [];
-        foreach ($routes as $route) {
-            if (preg_match($this->route_patterns[spl_object_id($route)], $request_uri, $arguments)) {
-                array_shift($arguments);
-                $request = $request->withParams($arguments);
-                $services = $this->services;
-
-                // Controller wrapped
-                $controller = $route->getController();
-                if (!is_null($services)) {
-                    $next = fn($request) => call_user_func($controller, $request, $services);
-                } else {
-                    $next = fn($request) => call_user_func($controller, $request);
+        $route = $this->literal_routes[$request_method][$request_uri] ?? null;
+        $arguments = [];
+        if ($route === null) {
+            foreach ($this->dynamic_routes[$request_method] ?? [] as $candidate) {
+                $matched = preg_match($this->route_patterns[spl_object_id($candidate)], $request_uri, $arguments);
+                if ($matched === false) {
+                    throw new RuntimeException(sprintf('Unable to match route "%s": %s', $candidate->getPath(), preg_last_error_msg()));
                 }
-
-                // Global middlewares (at the router level) are merged with route middlewares
-                // Due to the reverse execution of the layered structure, the global middlewares are merged at the end.
-                $global_middlewares = array_merge($route->getMiddlewares(), $this->getMiddlewares());
-                
-                // Build the layered structure (onion) where each new layer envelops the previous one.
-                foreach ($global_middlewares as $middleware) {
-                    $next = fn($request) => call_user_func($middleware, $request, $next);
+                if ($matched === 1) {
+                    $route = $candidate;
+                    array_shift($arguments);
+                    $arguments = array_map('rawurldecode', $arguments);
+                    break;
                 }
-
-                // Triggers the reverse execution of the middlewares and finally the controller
-                $result = call_user_func($next, $request);
-                
-                if (!$result instanceof Response) {
-                    throw new UnexpectedValueException(sprintf('Controller must return a Response object, got type %s', get_debug_type($result)));
-                }
-                
-                // Early return to end the routing
-                return $result;
             }
         }
-        // Exception for routes not found
-        throw new RouteNotFoundException(sprintf('The request URI "%s" don\'t match any route.', $request_uri));
+
+        if ($route === null) {
+            throw new RouteNotFoundException(sprintf('The request URI "%s" don\'t match any route.', $request_uri));
+        }
+
+        $request = $request->withParams($arguments);
+        $services = $this->services;
+
+        $controller = $route->getController();
+        if (!is_null($services)) {
+            $next = fn($request) => call_user_func($controller, $request, $services);
+        } else {
+            $next = fn($request) => call_user_func($controller, $request);
+        }
+
+        $global_middlewares = array_merge($route->getMiddlewares(), $this->getMiddlewares());
+        foreach ($global_middlewares as $middleware) {
+            $next = fn($request) => call_user_func($middleware, $request, $next);
+        }
+
+        $result = call_user_func($next, $request);
+        if (!$result instanceof Response) {
+            throw new UnexpectedValueException(sprintf('Controller must return a Response object, got type %s', get_debug_type($result)));
+        }
+
+        return $result;
     }
 
     /**
@@ -368,16 +419,21 @@ class Katya
      * Return the regex pattern for a string path.
      *
      * @param string $path String path
-     * @return string
+     * @return array{string, bool}
+     * @throws InvalidArgumentException When the route pattern is invalid
      */
-    private function getPattern(string $path): string
+    private function getPattern(string $path): array
     {
         // Normalize path
         $path = str_path($path);
+        $original_path = $path;
         $wildcards = [];
         $path = preg_replace_callback(
-            '#\{([a-zA-Z_][\w\-]*)(?::([^}]+))?\}#',
+            '~\{([a-zA-Z_][\w-]*)(?::((?:\\\\.|\[(?:\\\\.|[^]\\\\])*\]|[^{}\\\\]|\{[^{}]*\})+))?\}~',
             function (array $matches) use (&$wildcards, &$path): string {
+                if (!preg_match('/^[a-zA-Z_][a-zA-Z0-9_]{0,31}$/D', $matches[1])) {
+                    throw new InvalidArgumentException(sprintf('Invalid route parameter name "%s".', $matches[1]));
+                }
                 $token = 'KATYAROUTEWILDCARD' . count($wildcards) . 'TOKEN';
                 while (str_contains($path, $token)) {
                     $token .= 'X';
@@ -391,13 +447,18 @@ class Katya
         );
 
         // Escape literal path content while keeping wildcard expressions intact.
-        $pattern = preg_quote($path, '#');
+        $pattern = preg_quote(str_replace('%', '%25', $path), '#');
 
         foreach ($wildcards as $token => $wildcard) {
             $pattern = str_replace($token, $wildcard, $pattern);
         }
 
-        return '#^' . $pattern . '$#';
+        $pattern = '#^' . $pattern . '\z#';
+        if (@preg_match($pattern, '') === false) {
+            throw new InvalidArgumentException(sprintf('Invalid route pattern "%s": %s', $original_path, preg_last_error_msg()));
+        }
+
+        return [$pattern, $wildcards !== []];
     }
 
     /**

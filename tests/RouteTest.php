@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use rguezque\Contract\MiddlewareInterface;
 use rguezque\Exception\DuplicityException;
@@ -16,6 +17,7 @@ use rguezque\Request;
 use rguezque\Response;
 use rguezque\Route;
 use rguezque\Services;
+use RuntimeException;
 use UnexpectedValueException;
 
 final class RouteTest extends TestCase
@@ -86,6 +88,97 @@ final class RouteTest extends TestCase
         $response = $router->run(self::request('GET', '/app/files/a.b'));
 
         self::assertSame('matched', self::responseBody($response));
+    }
+
+    public function testRouterSupportsQuantifiersAndRejectsInvalidPatternsAtRegistration(): void
+    {
+        $router = new Katya('/');
+        $router->get('/users/{id:\\d{2,4}}', static fn(Request $request): Response => new Response($request->getParams()->get('id')));
+        $router->get('/codes/{code:[^}]+}', static fn(Request $request): Response => new Response($request->getParams()->get('code')));
+        self::assertSame('42', self::responseBody($router->run(self::request('GET', '/users/42'))));
+        self::assertSame('1234', self::responseBody($router->run(self::request('GET', '/users/1234'))));
+        self::assertSame('abc', self::responseBody($router->run(self::request('GET', '/codes/abc'))));
+        try {
+            $router->run(self::request('GET', '/users/4'));
+            self::fail('The quantifier must be enforced.');
+        } catch (RouteNotFoundException) {
+            self::assertTrue(true);
+        }
+
+        foreach (['/users/{user-id}', '/users/{id:(}', '/{id}/{id}'] as $path) {
+            try {
+                $router->get($path, static fn(): Response => new Response());
+                self::fail('Invalid route patterns must be rejected during registration.');
+            } catch (InvalidArgumentException) {
+                self::assertTrue(true);
+            }
+        }
+        self::assertSame('42', self::responseBody($router->run(self::request('GET', '/users/42'))));
+    }
+
+    public function testRouterReportsRegexMatchingErrors(): void
+    {
+        $oldLimit = ini_get('pcre.backtrack_limit');
+        ini_set('pcre.backtrack_limit', '100');
+        try {
+            $router = new Katya('/');
+            $router->get('/test/{value:(a+)+}', static fn(): Response => new Response());
+
+            $this->expectException(RuntimeException::class);
+            $router->run(self::request('GET', '/test/' . str_repeat('a', 50) . 'c'));
+        } finally {
+            ini_set('pcre.backtrack_limit', $oldLimit);
+        }
+    }
+
+    public function testRouterDecodesParametersWithoutChangingPathSegments(): void
+    {
+        $router = new Katya('/');
+        $router->get('/files/{name}', static fn(Request $request): Response => new Response($request->getParams()->get('name')));
+        $router->get('/files/a/b', static fn(): Response => new Response('different route'));
+        $router->get('/literal/100%', static fn(): Response => new Response('literal percent'));
+
+        foreach ([
+            '/files/a%2Fb' => 'a/b',
+            '/files/a%2fb' => 'a/b',
+            '/files/a%252Fb' => 'a%2Fb',
+            '/files/100%25' => '100%',
+            '/files/hello%20world' => 'hello world',
+        ] as $uri => $expected) {
+            self::assertSame($expected, self::responseBody($router->run(self::request('GET', $uri))));
+        }
+        self::assertSame('different route', self::responseBody($router->run(self::request('GET', '/files/a/b'))));
+        self::assertSame('literal percent', self::responseBody($router->run(self::request('GET', '/literal/100%25'))));
+    }
+
+    public function testRouterDecodesAutomaticallyDetectedBasePath(): void
+    {
+        $oldScriptName = $_SERVER['SCRIPT_NAME'] ?? null;
+        try {
+            foreach (['/my app/index.php', '/my%20app/index.php'] as $scriptName) {
+                $_SERVER['SCRIPT_NAME'] = $scriptName;
+                $router = new Katya();
+                $router->get('/home', static fn(): Response => new Response('matched'));
+                self::assertSame('matched', self::responseBody($router->run(self::request('GET', '/my%20app/home'))));
+            }
+        } finally {
+            if ($oldScriptName === null) {
+                unset($_SERVER['SCRIPT_NAME']);
+            } else {
+                $_SERVER['SCRIPT_NAME'] = $oldScriptName;
+            }
+        }
+    }
+
+    public function testLiteralRoutesTakePriorityAndDynamicRoutesKeepRegistrationOrder(): void
+    {
+        $router = new Katya('/');
+        $router->get('/users/{id}', static fn(): Response => new Response('first dynamic'));
+        $router->get('/users/{name}', static fn(): Response => new Response('second dynamic'));
+        $router->get('/users/new', static fn(): Response => new Response('literal'));
+
+        self::assertSame('literal', self::responseBody($router->run(self::request('GET', '/users/new'))));
+        self::assertSame('first dynamic', self::responseBody($router->run(self::request('GET', '/users/123'))));
     }
 
     public function testRouteShortcutsAndMethodNormalization(): void
@@ -183,6 +276,34 @@ final class RouteTest extends TestCase
 
         self::assertSame('second', self::responseBody($router->run(self::request('GET', '/second/route'))));
         self::assertSame(1, $secondGroupRuns);
+    }
+
+    public function testFailedGroupRegistrationCanBeRetriedWithoutDuplicateRoutes(): void
+    {
+        $router = new Katya('/');
+        $attempt = 0;
+        $router->group('/api', static function (Group $group) use (&$attempt, $router): void {
+            $group->get('/ok', static fn(): Response => new Response('ok'));
+            $group->get('/{id}', static fn(Request $request): Response => new Response($request->getParams()->get('id')));
+            $router->group('/nested', static function (Group $nested): void {
+                $nested->get('/ok', static fn(): Response => new Response('nested'));
+            });
+            if (++$attempt === 1) {
+                throw new RuntimeException('Transient setup error');
+            }
+        });
+
+        try {
+            $router->run(self::request('GET', '/api/ok'));
+            self::fail('The group error must be propagated.');
+        } catch (RuntimeException $exception) {
+            self::assertSame('Transient setup error', $exception->getMessage());
+        }
+
+        self::assertSame('ok', self::responseBody($router->run(self::request('GET', '/api/ok'))));
+        self::assertSame('123', self::responseBody($router->run(self::request('GET', '/api/123'))));
+        self::assertSame('nested', self::responseBody($router->run(self::request('GET', '/nested/ok'))));
+        self::assertSame(2, $attempt);
     }
 
     public function testRouterRechecksDuplicatesAfterRoutesAreAdded(): void
