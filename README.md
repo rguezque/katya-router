@@ -38,7 +38,8 @@ A lightweight PHP router
         - [Insertar registros](#insertar-registros)
         - [Actualizar registros](#actualizar-registros)
         - [Eliminar registros](#eliminar-registros)
-    - [Crear nuevas instancias](#crear-nuevas-instancias)
+    - [Consultar registros](#consultar-registros)
+        - [Ordenamiento y límite](#ordenamiento-y-límite)
     - [Transacciones](#transacciones)
 - [Middlewares](#middlewares)
 - [Intercambio de recursos de origen cruzado (CORS)](#intercambio-de-recursos-de-origen-cruzado-cors)
@@ -831,6 +832,58 @@ El arreglo opcional de tipos usa el nombre de la columna como clave. Para PDO se
 > [!WARNING]
 > Si `criteria` está vacío, `update` afecta todas las filas de la tabla y `delete` las elimina todas. Proporciona criterios cuando quieras limitar la operación a ciertos registros.
 
+### Consultar registros
+
+`select` está disponible para conexiones PDO y MySQLi y devuelve una lista de filas como arreglos asociativos, o un arreglo vacío si no hay coincidencias:
+
+```php
+select(string $table, array $columns = [], array $criteria = [], array $types = [], array $options = []): array
+```
+
+- `table`: nombre de la tabla.
+- `columns`: lista de columnas a devolver; si está vacía, se seleccionan todas.
+- `criteria`: columnas y valores para filtrar. Se comparan por igualdad y se combinan con `AND`; `null` se compara con `IS NULL`. Si está vacío, no se filtran las filas.
+- `types`: tipos opcionales de los valores de `criteria`, identificados por nombre de columna. Si se omiten, se infieren del valor.
+- `options`: opciones de ordenamiento y límite descritas más abajo.
+
+```php
+// Con PDO
+$users = $db->select('users', ['id', 'name'], ['active' => true], ['active' => PDO::PARAM_BOOL]);
+
+// Con MySQLi
+$users = $db->select('users', ['id', 'name'], ['active' => true], [
+    'active' => rguezque\Database\MysqliConnection::PARAM_BOOL,
+]);
+
+// Con cualquiera de las dos conexiones
+$allUsers = $db->select('users');
+```
+
+Los nombres de tabla y columna deben ser identificadores simples, con letras, números, guiones bajos o guiones. Los valores de los criterios se vinculan como parámetros.
+
+#### Ordenamiento y límite
+
+En ambas conexiones, el arreglo asociativo `options` admite:
+
+| Opción | Valor predeterminado | Descripción |
+| --- | --- | --- |
+| `order_by` | `null` | Una columna por la cual ordenar. Con `null` no se agrega `ORDER BY`. |
+| `direction` | `'ASC'` | `'ASC'` o `'DESC'`, sin distinción entre mayúsculas y minúsculas. `'DESC'` requiere `order_by`. |
+| `limit` | `null` | Número máximo de filas; debe ser un entero no negativo. `0` devuelve una lista vacía y `null` no aplica límite. |
+
+Por ejemplo, para obtener hasta diez usuarios activos, ordenados por identificador descendente:
+
+```php
+$users = $db->select(
+    'users',
+    ['id', 'name'],
+    ['active' => true],
+    options: ['order_by' => 'id', 'direction' => 'DESC', 'limit' => 10]
+);
+```
+
+Se puede usar `limit` sin `order_by`, pero la base de datos no garantiza el orden de los resultados. Las claves desconocidas y los valores inválidos de `options` producen una `InvalidArgumentException`.
+
 ### Transacciones
 
 Por lo regular, una transacción se ve más o menos así:
@@ -1110,6 +1163,8 @@ Funciones definidas en `src/functions/helpers.php`:
 - `str_append(string $subject, string ...$append)`: Concatena una o más cadenas al final de `$subject`, respetando el orden de los argumentos.
 
 - `is_localhost()`: Devuelve `true` si la dirección IP del cliente es `127.0.0.1` o `::1`, o si el nombre del servidor es `localhost`.
+
+- `to_bool`: Convierte un valor a su equivalente booleano. Por ejemplo, `1`, `"1"` o `"true"` devuelve `true`.
 
 - `foreach_or_fallback(iterable $iterable, callable $each, callable $fallback)`: Permite iterar un array de datos y definir un fallback en caso de que el array esté vacío.
 

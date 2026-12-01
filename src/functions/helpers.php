@@ -295,3 +295,16 @@ if (!function_exists(__NAMESPACE__ . '\\foreach_or_fallback')) {
         }
     }
 }
+
+if(!function_exists(__NAMESPACE__ . '\\to_bool')) {
+    /**
+     * Converts a value to boolean.
+     * 
+     * @param mixed $value The value to convert.
+     * @return bool
+     */
+    function to_bool(mixed $value): bool
+    {
+        return filter_var($value, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE) ?? false;
+    }
+}

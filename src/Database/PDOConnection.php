@@ -71,6 +71,142 @@ final class PDOConnection extends PDO implements ConnectionInterface
     }
 
     /**
+     * Select rows from a table matching the given criteria.
+     *
+     * Empty columns select all columns; empty criteria select all rows.
+     *
+     * @param string $table The table name.
+     * @param list<string> $columns Column names to return, or an empty array for all columns.
+     * @param array<string, mixed> $criteria Column names and values used to match rows.
+     * @param array<string, int> $types Optional PDO parameter types keyed by criteria column name.
+     * @param array{order_by?: ?string, direction?: string, limit?: ?int} $options Optional ordering and limit.
+     * @return list<array<string, mixed>> The matching rows as associative arrays.
+     * @throws InvalidArgumentException If a table, column, parameter type, direction, or limit is invalid.
+     * @throws RuntimeException If the statement cannot be prepared or executed.
+     */
+    public function select(
+        string $table,
+        array $columns = [],
+        array $criteria = [],
+        array $types = [],
+        array $options = []
+    ): array {
+        if ($table === '') {
+            throw new InvalidArgumentException('The table name cannot be empty.');
+        }
+        self::validateIdentifier($table, 'table');
+
+        foreach ($options as $option => $_) {
+            if (!in_array($option, ['order_by', 'direction', 'limit'], true)) {
+                throw new InvalidArgumentException(sprintf('Unknown select option "%s".', (string) $option));
+            }
+        }
+
+        $order_by = $options['order_by'] ?? null;
+        $direction = array_key_exists('direction', $options) ? $options['direction'] : 'ASC';
+        $limit = $options['limit'] ?? null;
+
+        if ($order_by !== null) {
+            if (!is_string($order_by) || $order_by === '') {
+                throw new InvalidArgumentException('The order by column must be a non-empty string or null.');
+            }
+            self::validateIdentifier($order_by, 'column');
+        }
+        if (!is_string($direction)) {
+            throw new InvalidArgumentException('The sort direction must be ASC or DESC.');
+        }
+        $direction = strtoupper($direction);
+        if (!in_array($direction, ['ASC', 'DESC'], true)) {
+            throw new InvalidArgumentException('The sort direction must be ASC or DESC.');
+        }
+        if ($order_by === null && $direction !== 'ASC') {
+            throw new InvalidArgumentException('A sort direction requires an order by column.');
+        }
+        if ($limit !== null && (!is_int($limit) || $limit < 0)) {
+            throw new InvalidArgumentException('The limit must be a non-negative integer or null.');
+        }
+
+        $selected_columns = [];
+        foreach ($columns as $column) {
+            if (!is_string($column) || $column === '') {
+                throw new InvalidArgumentException('Column names must be non-empty strings.');
+            }
+            self::validateIdentifier($column, 'column');
+            $selected_columns[] = sprintf('`%s`', $column);
+        }
+
+        $where_clauses = [];
+        $values = [];
+        $parameter_columns = [];
+        foreach ($criteria as $column => $value) {
+            if (!is_string($column) || $column === '') {
+                throw new InvalidArgumentException('Criteria column names must be non-empty strings.');
+            }
+            self::validateIdentifier($column, 'column');
+
+            if ($value === null) {
+                $where_clauses[] = sprintf('`%s` IS NULL', $column);
+                continue;
+            }
+
+            $where_clauses[] = sprintf('`%s` = ?', $column);
+            $values[] = $value;
+            $parameter_columns[] = $column;
+        }
+
+        $valid_types = [PDO::PARAM_NULL, PDO::PARAM_INT, PDO::PARAM_STR, PDO::PARAM_LOB, PDO::PARAM_BOOL];
+        foreach ($types as $column => $type) {
+            if (!is_string($column) || !array_key_exists($column, $criteria)) {
+                throw new InvalidArgumentException(
+                    sprintf('A parameter type was provided for an unknown column "%s".', (string) $column)
+                );
+            }
+            if (!in_array($type, $valid_types, true)) {
+                throw new InvalidArgumentException(
+                    sprintf('The parameter type for column "%s" is not a supported PDO parameter type.', $column)
+                );
+            }
+        }
+
+        $sql = sprintf(
+            'SELECT %s FROM `%s`%s%s%s',
+            $selected_columns === [] ? '*' : implode(', ', $selected_columns),
+            $table,
+            $where_clauses === [] ? '' : ' WHERE ' . implode(' AND ', $where_clauses),
+            $order_by === null ? '' : sprintf(' ORDER BY `%s` %s', $order_by, $direction),
+            $limit === null ? '' : ' LIMIT ?'
+        );
+
+        $statement = $this->prepare($sql);
+        if ($statement === false) {
+            throw new RuntimeException('Failed to prepare select statement with PDO.');
+        }
+
+        foreach ($values as $index => $value) {
+            $column = $parameter_columns[$index];
+            $type = $types[$column] ?? match (true) {
+                is_bool($value) => PDO::PARAM_BOOL,
+                is_int($value) => PDO::PARAM_INT,
+                default => PDO::PARAM_STR,
+            };
+
+            if ($statement->bindValue($index + 1, $value, $type) === false) {
+                throw new RuntimeException('Failed to bind select parameter with PDO.');
+            }
+        }
+
+        if ($limit !== null && $statement->bindValue(count($values) + 1, $limit, PDO::PARAM_INT) === false) {
+            throw new RuntimeException('Failed to bind select limit with PDO.');
+        }
+
+        if ($statement->execute() === false) {
+            throw new RuntimeException('Failed to execute select statement with PDO.');
+        }
+
+        return $statement->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    /**
      * Insert a row into a table.
      *
      * @param string $table The table name.

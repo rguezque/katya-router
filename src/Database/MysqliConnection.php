@@ -10,6 +10,7 @@ use LogicException;
 use mysqli;
 use mysqli_driver;
 use mysqli_sql_exception;
+use mysqli_stmt;
 use rguezque\Contract\ConnectionInterface;
 use RuntimeException;
 use Throwable;
@@ -139,6 +140,132 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
         }
 
         return $rolled_back;
+    }
+
+    /**
+     * Select rows from a table matching the given criteria.
+     *
+     * Empty columns select all columns; empty criteria select all rows.
+     *
+     * @param string $table The table name.
+     * @param list<string> $columns Column names to return, or an empty array for all columns.
+     * @param array<string, mixed> $criteria Column names and values used to match rows.
+     * @param array<string, string> $types Optional MySQLi parameter types keyed by criteria column name.
+     * @param array{order_by?: ?string, direction?: string, limit?: ?int} $options Optional ordering and limit.
+     * @return list<array<string, mixed>> The matching rows as associative arrays.
+     * @throws InvalidArgumentException If a table, column, parameter type, direction, or limit is invalid.
+     * @throws RuntimeException If the statement cannot be prepared, executed, or fetched.
+     */
+    public function select(
+        string $table,
+        array $columns = [],
+        array $criteria = [],
+        array $types = [],
+        array $options = []
+    ): array {
+        self::validateTable($table);
+
+        foreach ($options as $option => $_) {
+            if (!in_array($option, ['order_by', 'direction', 'limit'], true)) {
+                throw new InvalidArgumentException(sprintf('Unknown select option "%s".', (string) $option));
+            }
+        }
+
+        $order_by = $options['order_by'] ?? null;
+        $direction = array_key_exists('direction', $options) ? $options['direction'] : 'ASC';
+        $limit = $options['limit'] ?? null;
+
+        if ($order_by !== null) {
+            if (!is_string($order_by) || $order_by === '') {
+                throw new InvalidArgumentException('The order by column must be a non-empty string or null.');
+            }
+            self::validateIdentifier($order_by, 'column');
+        }
+        if (!is_string($direction)) {
+            throw new InvalidArgumentException('The sort direction must be ASC or DESC.');
+        }
+        $direction = strtoupper($direction);
+        if (!in_array($direction, ['ASC', 'DESC'], true)) {
+            throw new InvalidArgumentException('The sort direction must be ASC or DESC.');
+        }
+        if ($order_by === null && $direction !== 'ASC') {
+            throw new InvalidArgumentException('A sort direction requires an order by column.');
+        }
+        if ($limit !== null && (!is_int($limit) || $limit < 0)) {
+            throw new InvalidArgumentException('The limit must be a non-negative integer or null.');
+        }
+
+        $selected_columns = [];
+        foreach ($columns as $column) {
+            self::validateColumn($column);
+            $selected_columns[] = sprintf('`%s`', $column);
+        }
+
+        $where_clauses = [];
+        $values = [];
+        $parameter_columns = [];
+        foreach ($criteria as $column => $value) {
+            self::validateColumn($column);
+            if ($value === null) {
+                $where_clauses[] = sprintf('`%s` IS NULL', $column);
+                continue;
+            }
+
+            $where_clauses[] = sprintf('`%s` = ?', $column);
+            $values[] = $value;
+            $parameter_columns[] = $column;
+        }
+
+        $sql = sprintf(
+            'SELECT %s FROM `%s`%s%s%s',
+            $selected_columns === [] ? '*' : implode(', ', $selected_columns),
+            $table,
+            $where_clauses === [] ? '' : ' WHERE ' . implode(' AND ', $where_clauses),
+            $order_by === null ? '' : sprintf(' ORDER BY `%s` %s', $order_by, $direction),
+            $limit === null ? '' : ' LIMIT ?'
+        );
+
+        $statement = $this->prepareStatement(
+            $sql,
+            $values,
+            $parameter_columns,
+            $types,
+            array_keys($criteria),
+            'select',
+            $limit
+        );
+        try {
+            $metadata = $statement->result_metadata();
+            if ($metadata === false) {
+                throw new RuntimeException('Failed to retrieve select result metadata with MySQLi.');
+            }
+            try {
+                $fields = $metadata->fetch_fields();
+            } finally {
+                $metadata->free();
+            }
+
+            $result_values = array_fill(0, count($fields), null);
+            if (!$statement->bind_result(...$result_values)) {
+                throw new RuntimeException('Failed to bind select results with MySQLi.');
+            }
+
+            $rows = [];
+            while (($fetched = $statement->fetch()) === true) {
+                $row = [];
+                foreach ($fields as $index => $field) {
+                    $row[$field->name] = $result_values[$index];
+                }
+                $rows[] = $row;
+            }
+            if ($fetched === false) {
+                throw new RuntimeException('Failed to fetch select results with MySQLi.');
+            }
+
+            return $rows;
+        } finally {
+            $statement->close();
+        }
     }
 
     /**
@@ -385,7 +512,7 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
     }
 
     /**
-     * Prepare and execute a statement with values bound according to MySQLi parameter types.
+     * Execute a write statement and return its affected row count.
      *
      * @param list<mixed> $values Values to bind, in placeholder order.
      * @param list<string> $parameter_columns Column name for each value.
@@ -400,6 +527,32 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
         array $valid_columns,
         string $operation
     ): int {
+        $statement = $this->prepareStatement($sql, $values, $parameter_columns, $types, $valid_columns, $operation);
+        try {
+            return $statement->affected_rows;
+        } finally {
+            $statement->close();
+        }
+    }
+
+    /**
+     * Prepare and execute a statement with values bound according to MySQLi parameter types.
+     *
+     * @param list<mixed> $values Values to bind, in placeholder order.
+     * @param list<string> $parameter_columns Column name for each value.
+     * @param array<string, string> $types Explicit MysqliConnection parameter types keyed by column.
+     * @param list<string> $valid_columns Columns that may have explicit parameter types.
+     * @param ?int $limit Optional limit to bind after the other values.
+     */
+    private function prepareStatement(
+        string $sql,
+        array $values,
+        array $parameter_columns,
+        array $types,
+        array $valid_columns,
+        string $operation,
+        ?int $limit = null
+    ): mysqli_stmt {
         $valid_types = [
             self::PARAM_NULL,
             self::PARAM_INT,
@@ -427,7 +580,7 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
         }
 
         try {
-            if ($values !== []) {
+            if ($values !== [] || $limit !== null) {
                 $bind_types = '';
                 $blob_values = [];
                 foreach ($values as $index => $value) {
@@ -458,6 +611,11 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
                     };
                 }
 
+                if ($limit !== null) {
+                    $bind_types .= 'i';
+                    $values[] = $limit;
+                }
+
                 $bind_parameters = [$bind_types];
                 foreach ($values as $index => &$value) {
                     $bind_parameters[] = &$value;
@@ -483,9 +641,10 @@ final class MysqliConnection extends mysqli implements ConnectionInterface
                 throw new RuntimeException(sprintf('Failed to execute %s statement with MySQLi.', $operation));
             }
 
-            return $statement->affected_rows;
-        } finally {
+            return $statement;
+        } catch (Throwable $exception) {
             $statement->close();
+            throw $exception;
         }
     }
 
