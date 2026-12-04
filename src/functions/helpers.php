@@ -21,9 +21,17 @@ if (!function_exists(__NAMESPACE__ . '\\env')) {
      */
     function env(string $key, mixed $default = null): mixed
     {
-        $value = $_ENV[$key] ?? getenv($key);
+        if (isset($_ENV) && array_key_exists($key, $_ENV)) {
+            return $_ENV[$key];
+        }
 
-        return $value === false ? $default : $value;
+        if (isset($_SERVER) && array_key_exists($key, $_SERVER)) {
+            return $_SERVER[$key];
+        }
+
+        $value = getenv($key);
+
+        return $value !== false ? $value : $default;
     }
 }
 
@@ -296,7 +304,7 @@ if (!function_exists(__NAMESPACE__ . '\\foreach_or_fallback')) {
     }
 }
 
-if(!function_exists(__NAMESPACE__ . '\\to_bool')) {
+if (!function_exists(__NAMESPACE__ . '\\to_bool')) {
     /**
      * Converts a value to boolean.
      * 
