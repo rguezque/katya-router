@@ -273,7 +273,7 @@ $katya->group('/foo', function(Group $group) {
 
 ## Comodines
 
-Los _wildcards_ son parámetros definidos en la ruta. El router busca las coincidencias de acuerdo a la petición y los envía como argumentos al controlador de ruta a través del objeto `Request`, estos argumentos son recuperados con el método `Request::getParams` que devuelve por default un objeto `Parameters` donde cada clave se corresponde con el mismo nombre de los _wildcards_. El argumento por default de esté método es `Request::PARAMS_ASSOC` el cual indica que el _array_ de parámetros tiene índices nombrados correspondientes a los _wildcards_ y no numéricos.
+Los _wildcards_ son parámetros definidos en la ruta. El router busca las coincidencias de acuerdo a la petición y los envía como atributos al controlador de ruta a través del objeto `Request`. Se pueden recuperar individualmente con `getAttribute` o en conjunto con `getAttributes`, que devuelve por default un objeto `Parameters` donde cada clave se corresponde con el mismo nombre de los _wildcards_. El argumento por default de este método es `Request::PARAMS_ASSOC`, que indica que el _array_ de atributos tiene índices nombrados correspondientes a los _wildcards_ y no numéricos.
 
 Los _wildcards_ permiten la definición de `regex` opcionales para hacer más estrictas las rutas.
 Los nombres deben comenzar con una letra ASCII o `_`, contener solo letras ASCII, números o `_` y tener como máximo 32 caracteres. Las expresiones pueden incluir cuantificadores como `\d{2,4}`; se validan al registrar la ruta.
@@ -285,10 +285,10 @@ Valida los parámetros antes de usarlos como rutas de archivos o identificadores
 ```php
 // Si `edad` no es un número entero, arrojará una excepción `RouteNotFoundException`
 $katya->get('/hola/{nombre}/{edad: \d+}', function(Request $request) {
-    // Filtra los parámetros y devuelve un objeto Parameter que encapsula un array asociativo (clave-valor)
-    // Usa $request->getParams(Request::PARAMS_BOTH) para devolver el array de párametros sin filtrar
-    $params = $request->getParams();
-    return new JsonResponse(['nombre' => $params['nombre'], 'edad' => $params['edad']]);
+    // getAttributes filtra los atributos y devuelve un objeto Parameters.
+    // Usa $request->getAttributes(Request::PARAMS_BOTH) para devolver el array sin filtrar.
+    $attributes = $request->getAttributes();
+    return new JsonResponse(['nombre' => $attributes->get('nombre'), 'edad' => $attributes->get('edad')]);
 });
 ```
 
@@ -464,7 +464,7 @@ Los argumentos compartidos deben configurarse antes de renderizar las plantillas
 
 ## Request
 
-Los métodos de la clase `Request` que empiezan con `get` devuelven un objeto `Parameters` con excepción de `Request::getParams` que depende del filtro que se le especifique.
+Los métodos de la clase `Request` que empiezan con `get` devuelven un objeto `Parameters`, excepto `getAttribute`, que devuelve el valor individual, y `getAttributes`, cuyo tipo de retorno depende del filtro especificado.
 
 - `fromGlobals()`: Crea un objeto `Request` con las variables globales PHP.
 - `getQuery()`: Devuelve el array de parámetros `$_GET`.
@@ -473,7 +473,8 @@ Los métodos de la clase `Request` que empiezan con `get` devuelven un objeto `P
 - `getServer()`: Devuelve el array de parámetros `$_SERVER`.
 - `getCookies()`: Devuelve el array de parámetros `$_COOKIE`.
 - `getFiles()`: Devuelve el array de parámetros `$_FILES`.
-- `getParams(Request::PARAMS_ASSOC)`: Devuelve el array de parámetros nombrados de una ruta solicitada. Dependiendo de la definición de los _wildcards_ de una ruta, se puede especificar el formato de datos a devolver (Ver [Wildcards](#wildcards)).
+- `getAttribute(string $name, mixed $default = null)`: Devuelve el valor de un atributo nombrado de la ruta o el valor por defecto si no existe.
+- `getAttributes(Request::PARAMS_ASSOC)`: Devuelve los atributos nombrados de una ruta solicitada. Dependiendo de la definición de los _wildcards_ de una ruta, se puede especificar el formato de datos a devolver (Ver [Wildcards](#wildcards)).
 - `getAllHeaders()`: Devuelve todos los encabezados HTTP recibidos en la actual petición.
 - `getHeaderLine(string $name, ?string $default = null)`: Devuelve el contenido de una cabecera HTTP específica.
 - `getUri()`: Devuelve un objeto `Uri` que representa la URL de la petición actual.
@@ -483,8 +484,8 @@ Los métodos de la clase `Request` que empiezan con `get` devuelven un objeto `P
 - `withServer(array $server)`: Devuelve un objeto `Request` clonado con los nuevos valores `$_SERVER`.
 - `withCookies(array $cookies)`: Devuelve un objeto `Request` clonado con los nuevos valores `$_COOKIE`.
 - `withFiles(array $files)`: Devuelve un objeto `Request` clonado con los nuevos valores `$_FILES`.
-- `withParams(array $params)`: Devuelve un objeto `Request` clonado con los nuevos valores de los parámetros con nombre.
-- `withAddedParams(array $params)`: Devuelve un objeto `Request` clonado con parámetros añadidos a los parámetros con nombre existentes.
+- `withAttribute(array $attributes)`: Devuelve un objeto `Request` clonado con los nuevos atributos de la ruta.
+- `withAddedAttributes(array $attributes)`: Devuelve un objeto `Request` clonado con atributos añadidos a los atributos existentes.
 - `buildQuery(string $uri, array $params)`: Genera y devuelve una cadena de petición `GET` en una URI.
 
 ## Response
@@ -979,8 +980,7 @@ class CustomMiddleware implements MiddlewareInterface {
 }
 
 $router->get('/user/{name}', function(Request $request) {
-    $data = $request->getParams();
-    $username = $data->get('name')
+    $username = $request->getAttribute('name');
     return new Response(sprintf('The actual user is: %s', $username));
 })->before(new CustomMiddleware);
 ```

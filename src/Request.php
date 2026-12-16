@@ -23,7 +23,8 @@ use RuntimeException;
  * @method Parameters getServer() Return the `$_SERVER` params array
  * @method Parameters getCookies() Return the `$_COOKIE` params array
  * @method Parameters getFiles() Return the `$_FILES` params array
- * @method Parameters|array getParams(int $type = Request::PARAMS_ASSOC) Get named parameters from the route
+ * @method mixed getAttribute(string $name, mixed $default = null) Get a named attribute from the route
+ * @method Parameters|array getAttributes(int $type = Request::PARAMS_ASSOC) Get named parameters from the route
  * @method Parameters getAllHeaders() Fetches all HTTP headers from the current request
  * @method string getHeaderLine(string $name, ?string $default = null) Returns the content of a specific HTTP header
  * @method Uri getUri() Returns the URI object representing the current request URL
@@ -35,8 +36,8 @@ use RuntimeException;
  * @method Request withServer(array $server) Returns a cloned Request with the new `$_SERVER` values
  * @method Request withCookies(array $cookies) Returns a cloned Request with the new `$_COOKIE` values
  * @method Request withFiles(array $files) Returns a cloned Request with the new `$_FILES` values
- * @method Request withParams(array $params) Returns a cloned Request with the new named params values
- * @method Request withAddedParams(array $params) Returns a cloned Request with parameters added to the existing named params
+ * @method Request withAttribute(array $attributes) Returns a cloned Request with the new named attribute values
+ * @method Request withAddedAttributes(array $attributes) Returns a cloned Request with attributes added to the existing named attributes
  * @method static string buildQuery(string $uri, array $params) Generate URL-encoded query string
  */
 final class Request
@@ -100,7 +101,7 @@ final class Request
      * 
      * @var array
      */
-    private array $params;
+    private array $attributes;
 
     // Cache properties for lazy loading
     private ?Parameters $query_object = null;
@@ -120,7 +121,7 @@ final class Request
      * @param array $server `$_SERVER` params
      * @param array $cookies `$_COOKIE` params
      * @param array $files `$_FILES` params
-     * @param array $params Route params
+     * @param array $attributes Route attributes
      */
     public function __construct(
         array $query,
@@ -128,14 +129,14 @@ final class Request
         array $server,
         array $cookies,
         array $files,
-        array $params
+        array $attributes
     ) {
         $this->query = $query;
         $this->body = $body;
         $this->server = $server;
         $this->cookies = $cookies;
         $this->files = $files;
-        $this->params = $params;
+        $this->attributes = $attributes;
     }
 
     /**
@@ -243,18 +244,30 @@ final class Request
     }
 
     /**
-     * This method allows you to retrieve the named parameters from the route.
-     * 
-     * @param int $type Specifies params array type: PARAMS_ASSOC (default), PARAMS_NUM or PARAMS_BOTH
+     * Returns a named attribute from the route, or the default if it does not exist.
+     *
+     * @param string $name Attribute name
+     * @param mixed $default Default value
+     * @return mixed
+     */
+    public function getAttribute(string $name, mixed $default = null): mixed
+    {
+        return $this->getAttributes()->get($name, $default);
+    }
+
+    /**
+     * This method allows you to retrieve the named attributes from the route.
+     *
+     * @param int $type Specifies attributes array type: PARAMS_ASSOC (default), PARAMS_NUM or PARAMS_BOTH
      * @return Parameters|array
      * @throws InvalidArgumentException When the argument is not a valid array type to return
      */
-    public function getParams(int $type = Request::PARAMS_ASSOC): Parameters|array
+    public function getAttributes(int $type = Request::PARAMS_ASSOC): Parameters|array
     {
         return match ($type) {
-            self::PARAMS_ASSOC => new Parameters(array_filter($this->params, fn($key) => !is_numeric($key), ARRAY_FILTER_USE_KEY)),
-            self::PARAMS_NUM => array_values(array_filter($this->params, fn($key) => is_int($key), ARRAY_FILTER_USE_KEY)),
-            self::PARAMS_BOTH => $this->params,
+            self::PARAMS_ASSOC => new Parameters(array_filter($this->attributes, fn($key) => !is_numeric($key), ARRAY_FILTER_USE_KEY)),
+            self::PARAMS_NUM => array_values(array_filter($this->attributes, fn($key) => is_int($key), ARRAY_FILTER_USE_KEY)),
+            self::PARAMS_BOTH => $this->attributes,
             default => throw new InvalidArgumentException('Invalid argument type: ' . $type . '. Use Request::PARAMS_ASSOC, Request::PARAMS_NUM or Request::PARAMS_BOTH.')
         };
     }
@@ -477,28 +490,28 @@ final class Request
     }
 
     /**
-     * Returns a cloned Request with the new named params values.
+     * Returns a cloned Request with the new named attribute values.
      *
-     * @param array $params Array values
+     * @param array $attributes Array values
      * @return self
      */
-    public function withParams(array $params): self
+    public function withAttribute(array $attributes): self
     {
         $clone = clone $this;
-        $clone->params = $params;
+        $clone->attributes = $attributes;
         return $clone;
     }
 
     /**
-     * Returns a cloned Request with parameters added to the existing named params.
+     * Returns a cloned Request with attributes added to the existing named attributes.
      *
-     * @param array $params Array of parameters to add
+     * @param array $attributes Array of attributes to add
      * @return self
      */
-    public function withAddedParams(array $params): self
+    public function withAddedAttributes(array $attributes): self
     {
         $clone = clone $this;
-        $clone->params = array_merge($clone->params, $params);
+        $clone->attributes = array_merge($clone->attributes, $attributes);
         return $clone;
     }
 

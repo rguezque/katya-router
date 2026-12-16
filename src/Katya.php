@@ -380,7 +380,7 @@ class Katya
             throw new RouteNotFoundException(sprintf('The request URI "%s" don\'t match any route.', $request_uri));
         }
 
-        $request = $request->withParams($arguments);
+        $request = $request->withAddedAttributes($arguments);
         $services = $this->services;
 
         $controller = $route->getController();

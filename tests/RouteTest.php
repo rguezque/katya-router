@@ -71,7 +71,7 @@ final class RouteTest extends TestCase
 
         $router->before($globalMiddleware);
         $router->get('/users/{id:\\d+}', static function (Request $request): Response {
-            return new Response($request->getParams()->get('id'));
+            return new Response($request->getAttribute('id'));
         })->before($routeMiddleware);
 
         $response = $router->run(self::request('GET', '/users/42/'));
@@ -93,8 +93,8 @@ final class RouteTest extends TestCase
     public function testRouterSupportsQuantifiersAndRejectsInvalidPatternsAtRegistration(): void
     {
         $router = new Katya('/');
-        $router->get('/users/{id:\\d{2,4}}', static fn(Request $request): Response => new Response($request->getParams()->get('id')));
-        $router->get('/codes/{code:[^}]+}', static fn(Request $request): Response => new Response($request->getParams()->get('code')));
+        $router->get('/users/{id:\\d{2,4}}', static fn(Request $request): Response => new Response($request->getAttribute('id')));
+        $router->get('/codes/{code:[^}]+}', static fn(Request $request): Response => new Response($request->getAttribute('code')));
         self::assertSame('42', self::responseBody($router->run(self::request('GET', '/users/42'))));
         self::assertSame('1234', self::responseBody($router->run(self::request('GET', '/users/1234'))));
         self::assertSame('abc', self::responseBody($router->run(self::request('GET', '/codes/abc'))));
@@ -134,7 +134,7 @@ final class RouteTest extends TestCase
     public function testRouterDecodesParametersWithoutChangingPathSegments(): void
     {
         $router = new Katya('/');
-        $router->get('/files/{name}', static fn(Request $request): Response => new Response($request->getParams()->get('name')));
+        $router->get('/files/{name}', static fn(Request $request): Response => new Response($request->getAttribute('name')));
         $router->get('/files/a/b', static fn(): Response => new Response('different route'));
         $router->get('/literal/100%', static fn(): Response => new Response('literal percent'));
 
@@ -284,7 +284,7 @@ final class RouteTest extends TestCase
         $attempt = 0;
         $router->group('/api', static function (Group $group) use (&$attempt, $router): void {
             $group->get('/ok', static fn(): Response => new Response('ok'));
-            $group->get('/{id}', static fn(Request $request): Response => new Response($request->getParams()->get('id')));
+            $group->get('/{id}', static fn(Request $request): Response => new Response($request->getAttribute('id')));
             $router->group('/nested', static function (Group $nested): void {
                 $nested->get('/ok', static fn(): Response => new Response('nested'));
             });
@@ -325,12 +325,12 @@ final class RouteTest extends TestCase
         $middleware = new class implements MiddlewareInterface {
             public function __invoke(Request $request, callable $next): Response
             {
-                return $next($request->withAddedParams(['middleware' => 'ran']));
+                return $next($request->withAddedAttributes(['middleware' => 'ran']));
             }
         };
         $group = $router->group('/api', static function (Group $group): void {
             $group->get('/items', static function (Request $request, Services $services): Response {
-                return new Response($request->getParams()->get('middleware') . ':' . $services->db());
+                return new Response($request->getAttribute('middleware') . ':' . $services->db());
             });
         });
         $group->before($middleware);

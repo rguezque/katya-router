@@ -56,7 +56,7 @@ final class HttpComponentsTest extends TestCase
             ->withBody(['title' => 'updated'])
             ->withCookies(['session' => 'new'])
             ->withFiles([])
-            ->withAddedParams(['extra' => 'yes']);
+            ->withAddedAttributes(['extra' => 'yes']);
 
         self::assertSame(2, $request->getQuery()->get('page'));
         self::assertSame(3, $withQuery->getQuery()->get('page'));
@@ -67,9 +67,11 @@ final class HttpComponentsTest extends TestCase
         self::assertSame([], $withQuery->getFiles()->all());
         self::assertSame('POST', $request->getRequestMethod());
         self::assertSame('/items/7?x=1', $request->getRequestUri());
-        self::assertSame(['id' => '7'], $request->getParams()->all());
-        self::assertSame(['first'], $request->getParams(Request::PARAMS_NUM));
-        self::assertSame(['id' => '7', 0 => 'first'], $request->getParams(Request::PARAMS_BOTH));
+        self::assertSame(['id' => '7'], $request->getAttributes()->all());
+        self::assertSame(['first'], $request->getAttributes(Request::PARAMS_NUM));
+        self::assertSame(['id' => '7', 0 => 'first'], $request->getAttributes(Request::PARAMS_BOTH));
+        self::assertSame('7', $request->getAttribute('id'));
+        self::assertSame('fallback', $request->getAttribute('missing', 'fallback'));
         self::assertSame('items?a=1', Request::buildQuery(' items ', ['a' => 1]));
     }
 
@@ -83,7 +85,7 @@ final class HttpComponentsTest extends TestCase
         self::assertSame('PATCH', $overridden->getRequestMethod());
         self::assertSame('TRACE', $request->getServer()->get('REQUEST_METHOD'));
         $this->expectException(InvalidArgumentException::class);
-        $request->getParams(999);
+        $request->getAttributes(999);
     }
 
     public function testRequestHeaderCloningAndQueryStringWithoutParams(): void

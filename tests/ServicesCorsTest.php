@@ -351,7 +351,7 @@ final class ServicesCorsTest extends TestCase
     {
         $middleware = new \rguezque\Foo();
         $response = $middleware(self::request(['REQUEST_METHOD' => 'GET']), static function (Request $request): Response {
-            return new Response($request->getParams()->get('sentence'));
+            return new Response($request->getAttribute('sentence'));
         });
 
         self::assertSame('foobar', self::body($response));
