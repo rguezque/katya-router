@@ -47,7 +47,7 @@ final class ViewEngineTest extends TestCase
     {
         $this->write($this->templates . '/welcome.view.php', 'Hello <?= $name ?>:<?= $shared ?>');
         $views = (new ViewEngine($this->templates))
-            ->addArguments(['name' => 'default', 'shared' => 'shared']);
+            ->addSharedArguments(['name' => 'default', 'shared' => 'shared']);
 
         self::assertSame('Hello Ada:shared', $views->fetch('welcome', ['name' => 'Ada']));
     }
@@ -59,7 +59,7 @@ final class ViewEngineTest extends TestCase
         $views = new ViewEngine($this->templates, ['admin' => $this->adminTemplates]);
 
         self::assertSame('<h1>Panel</h1>', $views->fetch('admin::title', ['title' => 'Panel']));
-        $views->addArgument('heading', $views->fetch('admin::title', ['title' => 'Fragment']));
+        $views->addSharedArgument('heading', $views->fetch('admin::title', ['title' => 'Fragment']));
         self::assertSame('<h1>Fragment</h1>|&lt;script&gt;', $views->fetch('page', ['unsafe' => '<script>']));
         self::assertSame('', $views->e(null));
 
@@ -70,12 +70,12 @@ final class ViewEngineTest extends TestCase
         self::assertSame('partial content', $inserted);
     }
 
-    public function testAddDirectoryRegistersNamespacedTemplates(): void
+    public function testAddNamespaceRegistersNamespacedTemplates(): void
     {
         $this->write($this->adminTemplates . '/dashboard.view.php', 'Admin dashboard');
         $views = new ViewEngine($this->templates);
 
-        self::assertSame('Admin dashboard', $views->addDirectory('admin', $this->adminTemplates)->fetch('admin::dashboard'));
+        self::assertSame('Admin dashboard', $views->addNamespace('admin', $this->adminTemplates)->fetch('admin::dashboard'));
     }
 
     public function testLayoutsRenderSectionsAndDefaultsWithoutLeakingBetweenFetches(): void
@@ -197,20 +197,20 @@ final class ViewEngineTest extends TestCase
     {
         $this->write($this->templates . '/current.view.php', '<?= $value ?>');
         $views = (new ViewEngine($this->templates))
-            ->addArgument(' value ', 'first')
-            ->addArguments(['second' => 2])
-            ->setArguments(['value' => 'replaced']);
+            ->addSharedArgument(' value ', 'first')
+            ->addSharedArguments(['second' => 2])
+            ->setSharedArguments(['value' => 'replaced']);
 
         self::assertSame('replaced', $views->fetch('current'));
-        $views->addArguments([]);
+        $views->addSharedArguments([]);
         self::assertSame('replaced', $views->fetch('current'));
-        $views->setArguments([]);
+        $views->setSharedArguments([]);
         self::assertSame('provided', $views->fetch('current', ['value' => 'provided']));
         $this->write($this->templates . '/optional.view.php', '<?= $value ?? \'cleared\' ?>');
         self::assertSame('cleared', $views->fetch('optional'));
 
         try {
-            $views->addArguments(['not', 'associative']);
+            $views->addSharedArguments(['not', 'associative']);
             self::fail('List arguments must be rejected.');
         } catch (InvalidArgumentException) {
             self::assertTrue(true);

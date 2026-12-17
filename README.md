@@ -16,11 +16,11 @@ A lightweight PHP router
     - [Inicialización de vistas](#inicialización-de-vistas)
     - [`fetch`: renderizar una plantilla](#fetch-renderizar-una-plantilla)
     - [`extends`, `startSection`, `stopSection` y `yieldSection`: usar layouts](#extends-startsection-stopsection-y-yieldsection-usar-layouts)
-    - [`addDirectory`: registrar un directorio con espacio de nombres](#adddirectory-registrar-un-directorio-con-espacio-de-nombres)
+    - [`addNamespace`: registrar un directorio con espacio de nombres](#addnamespace-registrar-un-directorio-con-espacio-de-nombres)
     - [`insert`: imprimir una plantilla parcial](#insert-imprimir-una-plantilla-parcial)
-    - [`addArgument`: agregar un argumento compartido](#addargument-agregar-un-argumento-compartido)
-    - [`addArguments`: agregar varios argumentos compartidos](#addarguments-agregar-varios-argumentos-compartidos)
-    - [`setArguments`: reemplazar los argumentos compartidos](#setarguments-reemplazar-los-argumentos-compartidos)
+    - [`addSharedArgument`: agregar un argumento compartido](#addsharedargument-agregar-un-argumento-compartido)
+    - [`addSharedArguments`: agregar varios argumentos compartidos](#addsharedarguments-agregar-varios-argumentos-compartidos)
+    - [`setSharedArguments`: reemplazar los argumentos compartidos](#setsharedarguments-reemplazar-los-argumentos-compartidos)
     - [`e`: escapar texto para HTML](#e-escapar-texto-para-html)
     - [`asset`: generar una URL para un recurso](#asset-generar-una-url-para-un-recurso)
 - [Request](#request)
@@ -384,12 +384,12 @@ Cada renderización, incluida una parcial invocada con `insert`, resuelve sus pr
 </html>
 ```
 
-### `addDirectory`: registrar un directorio con espacio de nombres
+### `addNamespace`: registrar un directorio con espacio de nombres
 
-`addDirectory(string $namespace, string $dir_path)` registra un directorio adicional de plantillas. Para renderizar una plantilla de ese directorio, antepón el namespace y `::` al nombre. El sufijo `.view.php` sigue siendo opcional.
+`addNamespace(string $namespace, string $dir_path)` registra un directorio adicional de plantillas. Para renderizar una plantilla de ese directorio, antepón el namespace y `::` al nombre. El sufijo `.view.php` sigue siendo opcional.
 
 ```php
-$view->addDirectory('admin', __DIR__.'/views/admin');
+$view->addNamespace('admin', __DIR__.'/views/admin');
 $template = $view->fetch('admin::dashboard');
 ```
 
@@ -415,30 +415,30 @@ La plantilla parcial puede usar los datos recibidos:
 </aside>
 ```
 
-### `addArgument`: agregar un argumento compartido
+### `addSharedArgument`: agregar un argumento compartido
 
-`addArgument(string $key, mixed $value)` agrega o reemplaza un argumento compartido por nombre. Los argumentos compartidos se proporcionan a las plantillas renderizadas por esa instancia de `ViewEngine` y pueden ser sobrescritos para una renderización concreta por los valores de `$data` de `fetch`.
+`addSharedArgument(string $key, mixed $value)` agrega o reemplaza un argumento compartido por nombre. Los argumentos compartidos se proporcionan a las plantillas renderizadas por esa instancia de `ViewEngine` y pueden ser sobrescritos para una renderización concreta por los valores de `$data` de `fetch`.
 
-### `addArguments`: agregar varios argumentos compartidos
+### `addSharedArguments`: agregar varios argumentos compartidos
 
-`addArguments(array $data)` combina los argumentos del array asociativo con los argumentos compartidos existentes. Si una clave ya existe, el nuevo valor la reemplaza.
+`addSharedArguments(array $data)` combina los argumentos del array asociativo con los argumentos compartidos existentes. Si una clave ya existe, el nuevo valor la reemplaza.
 
-### `setArguments`: reemplazar los argumentos compartidos
+### `setSharedArguments`: reemplazar los argumentos compartidos
 
-`setArguments(array $data)` reemplaza el conjunto completo de argumentos compartidos. `addArguments` y `setArguments` esperan un array asociativo; `setArguments([])` elimina todos los argumentos compartidos y `addArguments([])` no cambia ninguno.
+`setSharedArguments(array $data)` reemplaza el conjunto completo de argumentos compartidos. `addSharedArguments` y `setSharedArguments` esperan un array asociativo; `setSharedArguments([])` elimina todos los argumentos compartidos y `addSharedArguments([])` no cambia ninguno.
 
 Los tres métodos devuelven la instancia de `ViewEngine`, así que permiten encadenamiento:
 
 ```php
 $view
-    ->addArgument('site_name', 'Mi sitio')
-    ->addArguments([
+    ->addSharedArgument('site_name', 'Mi sitio')
+    ->addSharedArguments([
         'support_email' => 'ayuda@example.com',
         'year' => date('Y'),
     ]);
 
 // Para reemplazar el conjunto completo de argumentos compartidos:
-$view->setArguments(['site_name' => 'Mi sitio']);
+$view->setSharedArguments(['site_name' => 'Mi sitio']);
 ```
 
 ### `e`: escapar texto para HTML

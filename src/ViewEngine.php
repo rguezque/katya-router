@@ -24,10 +24,10 @@ use SplFileInfo;
  * @method void stopSection() Stop the currently active section capture and save its content
  * @method void yieldSection(string $name, string $default = '') Output a section content or a default value if it has not been defined
  * @method void extends(string $template) Set the parent template that should wrap the current view
- * @method ViewEngine addDirectory(string $namespace, string $dir_path) Register a directory to search for templates, under a namespace
- * @method ViewEngine addArgument(string $key, mixed $value) Add an argument to be used in templates
- * @method ViewEngine addArguments(array $data) Add arguments to be used in templates
- * @method ViewEngine setArguments(array $data) Set the arguments to be used in templates
+ * @method ViewEngine addNamespace(string $namespace, string $dir_path) Register a directory to search for templates, under a namespace
+ * @method ViewEngine addSharedArgument(string $key, mixed $value) Add an argument to be used in templates
+ * @method ViewEngine addSharedArguments(array $data) Add arguments to be used in templates
+ * @method ViewEngine setSharedArguments(array $data) Set the arguments to be used in templates
  * @method void insert(string $partial, array $data = []) Allow insert a template fragment directly into a view template
  * @method string e(?string $string) Escape strings for secure HTML output
  * @method string asset(string $path) Generates a root-relative URL for a resource (CSS, JS, images) by adding a timestamp to break the browser cache (Cache Busting).
@@ -122,7 +122,7 @@ class ViewEngine
      * @param string $dir_path The full path to the templates directory
      * @return ViewEngine
      */
-    public function addDirectory(string $namespace, string $dir_path): ViewEngine
+    public function addNamespace(string $namespace, string $dir_path): ViewEngine
     {
         $dir_path = $this->validateDirectory($dir_path, $namespace);
         $this->namespaces[$namespace] = $dir_path;
@@ -331,7 +331,7 @@ class ViewEngine
      * @param mixed $value Argument value
      * @return ViewEngine
      */
-    public function addArgument(string $key, mixed $value): ViewEngine
+    public function addSharedArgument(string $key, mixed $value): ViewEngine
     {
         $this->shared_arguments[trim($key)] = $value; // Add the argument to the shared arguments
         return $this;
@@ -344,7 +344,7 @@ class ViewEngine
      * @return ViewEngine
      * @throws InvalidArgumentException When the arguments are not an associative array
      */
-    public function addArguments(array $data): ViewEngine
+    public function addSharedArguments(array $data): ViewEngine
     {
         if ($data !== [] && array_is_list($data)) {
             throw new InvalidArgumentException('The arguments must be an associative array');
@@ -360,7 +360,7 @@ class ViewEngine
      * @return ViewEngine
      * @throws InvalidArgumentException When the arguments are not an associative array
      */
-    public function setArguments(array $data): ViewEngine
+    public function setSharedArguments(array $data): ViewEngine
     {
         if ($data !== [] && array_is_list($data)) {
             throw new InvalidArgumentException('The arguments must be an associative array');
