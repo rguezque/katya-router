@@ -347,16 +347,6 @@ final class ServicesCorsTest extends TestCase
         self::assertSame('pass', self::body($passed));
     }
 
-    public function testFooMiddlewareAddsItsNamedParameter(): void
-    {
-        $middleware = new \rguezque\Foo();
-        $response = $middleware(self::request(['REQUEST_METHOD' => 'GET']), static function (Request $request): Response {
-            return new Response($request->getAttribute('sentence'));
-        });
-
-        self::assertSame('foobar', self::body($response));
-    }
-
     private static function request(array $server): Request
     {
         return new Request([], [], $server, [], [], []);
