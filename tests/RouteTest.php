@@ -27,7 +27,7 @@ final class RouteTest extends TestCase
         $controller = static fn(): Response => new Response('ok');
         $route = new Route('get', '/items', $controller);
         $middleware = new class implements MiddlewareInterface {
-            public function __invoke(Request $request, callable $next): Response
+            public function process(Request $request, callable $next): Response
             {
                 return $next($request);
             }
@@ -49,7 +49,7 @@ final class RouteTest extends TestCase
         $routeMiddleware = new class($events) implements MiddlewareInterface {
             public function __construct(private array &$events) {}
 
-            public function __invoke(Request $request, callable $next): Response
+            public function process(Request $request, callable $next): Response
             {
                 $this->events[] = 'route-before';
                 $response = $next($request);
@@ -60,7 +60,7 @@ final class RouteTest extends TestCase
         $globalMiddleware = new class($events) implements MiddlewareInterface {
             public function __construct(private array &$events) {}
 
-            public function __invoke(Request $request, callable $next): Response
+            public function process(Request $request, callable $next): Response
             {
                 $this->events[] = 'global-before';
                 $response = $next($request);
@@ -78,6 +78,27 @@ final class RouteTest extends TestCase
 
         self::assertSame('42', self::responseBody($response));
         self::assertSame(['global-before', 'route-before', 'route-after', 'global-after'], $events);
+    }
+
+    public function testMiddlewareCanReturnWithoutCallingTheNextHandler(): void
+    {
+        $router = new Katya('/');
+        $controllerCalled = false;
+        $router->get('/protected', static function () use (&$controllerCalled): Response {
+            $controllerCalled = true;
+            return new Response('controller');
+        })->before(new class implements MiddlewareInterface {
+            public function process(Request $request, callable $next): Response
+            {
+                return new Response('blocked', 403);
+            }
+        });
+
+        $response = $router->run(self::request('GET', '/protected'));
+
+        self::assertSame(403, $response->getStatusCode());
+        self::assertSame('blocked', self::responseBody($response));
+        self::assertFalse($controllerCalled);
     }
 
     public function testRouterAppliesBasePathAndEscapesLiteralRouteCharacters(): void
@@ -323,7 +344,7 @@ final class RouteTest extends TestCase
         $services = new Services(['db' => static fn(): string => 'database']);
         $router->setServices($services);
         $middleware = new class implements MiddlewareInterface {
-            public function __invoke(Request $request, callable $next): Response
+            public function process(Request $request, callable $next): Response
             {
                 return $next($request->withAddedAttributes(['middleware' => 'ran']));
             }

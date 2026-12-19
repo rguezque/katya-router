@@ -9,5 +9,12 @@ use rguezque\Response;
  * This contract define the required methods and arguments for a middleware definition
  */
 interface MiddlewareInterface {
-    public function __invoke(Request $request, callable $next): Response;
+    /**
+     * Process the incoming request and return a response.
+     *
+     * @param Request $request The incoming HTTP request.
+     * @param callable $next The next middleware to call.
+     * @return Response The HTTP response.
+     */
+    public function process(Request $request, callable $next): Response;
 }

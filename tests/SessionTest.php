@@ -121,4 +121,86 @@ final class SessionTest extends TestCase
             self::assertTrue($session->destroy());
         }
     }
+
+    public function testReadAndCloseCannotBeEnabledForWritableSessions(): void
+    {
+        Session::configure('KatyaWritable', ['use_cookies' => 0, 'read_and_close' => false]);
+
+        try {
+            Session::configure('OtherSession', ['read_and_close' => true]);
+            self::fail('read_and_close must not be enabled.');
+        } catch (InvalidArgumentException $exception) {
+            self::assertStringContainsString('read_and_close', $exception->getMessage());
+        }
+
+        $session = Session::withNamespace('writable');
+        $session->set('key', 'value');
+        self::assertSame('KatyaWritable', session_name());
+        $session->save();
+        self::assertSame('value', $session->get('key'));
+        $session->destroy();
+    }
+
+    public function testRegenerationRequiresAnActiveSession(): void
+    {
+        Session::configure('KatyaRegenerate', ['use_cookies' => 0]);
+        $session = Session::withNamespace('regenerate');
+
+        try {
+            $session->regenerateId();
+            self::fail('An inactive session cannot be regenerated.');
+        } catch (RuntimeException $exception) {
+            self::assertStringContainsString('inactive session', $exception->getMessage());
+        }
+
+        $session->set('key', 'value');
+        $oldId = session_id();
+        $session->regenerateId();
+        self::assertNotSame($oldId, session_id());
+        self::assertSame('value', $session->get('key'));
+        $session->destroy();
+    }
+
+    public function testSecureCookieCanBeExplicitlyConfigured(): void
+    {
+        Session::configure('KatyaSecure', ['use_cookies' => 0, 'cookie_secure' => true]);
+        $session = Session::withNamespace('secure');
+        $session->start();
+
+        self::assertTrue(session_get_cookie_params()['secure']);
+        $session->destroy();
+    }
+
+    public function testInvalidNamespaceDataIsRejectedByAllOperations(): void
+    {
+        Session::configure('KatyaInvalidData', ['use_cookies' => 0]);
+        $session = Session::withNamespace('invalid-data');
+        $session->start();
+
+        $operations = [
+            fn() => $session->set('key', 'value'),
+            fn() => $session->get('key', 'fallback'),
+            fn() => $session->all(),
+            fn() => $session->has('key'),
+            fn() => $session->valid('key'),
+            fn() => $session->count(),
+            fn() => $session->remove('key'),
+            fn() => $session->clear(),
+        ];
+
+        foreach ([null, 'invalid', 42] as $invalidData) {
+            $_SESSION['invalid-data'] = $invalidData;
+            foreach ($operations as $operation) {
+                try {
+                    $operation();
+                    self::fail('Invalid namespace data must be rejected.');
+                } catch (RuntimeException $exception) {
+                    self::assertStringContainsString('must contain an array', $exception->getMessage());
+                    self::assertSame($invalidData, $_SESSION['invalid-data']);
+                }
+            }
+        }
+
+        $session->destroy();
+    }
 }

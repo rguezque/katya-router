@@ -302,11 +302,11 @@ final class ServicesCorsTest extends TestCase
                 ->addOrigin('https://second.example', ['GET'])
         );
 
-        $response = $handler(self::request([
+        $response = $handler->process(self::request([
             'REQUEST_METHOD' => 'GET',
             'HTTP_ORIGIN' => 'https://first.example',
         ]), static function (Request $request) use ($handler): Response {
-            $handler(self::request([
+            $handler->process(self::request([
                 'REQUEST_METHOD' => 'GET',
                 'HTTP_ORIGIN' => 'https://second.example',
             ]), static fn(Request $nestedRequest): Response => new Response('nested'));
@@ -329,7 +329,7 @@ final class ServicesCorsTest extends TestCase
         ]);
 
         self::assertTrue($handler->isPreflight($request));
-        $preflight = $handler($request, static fn(): Response => new Response('unused'));
+        $preflight = $handler->process($request, static fn(): Response => new Response('unused'));
         self::assertSame(HttpStatus::HTTP_NO_CONTENT, $preflight->getStatusCode());
         self::assertSame('https://example.test', $preflight->headers->get('Access-Control-Allow-Origin'));
 
@@ -343,7 +343,7 @@ final class ServicesCorsTest extends TestCase
 
         $handler->setEnabled(false);
         self::assertFalse($handler->isEnabled());
-        $passed = $handler(self::request(['REQUEST_METHOD' => 'GET']), static fn(): Response => new Response('pass'));
+        $passed = $handler->process(self::request(['REQUEST_METHOD' => 'GET']), static fn(): Response => new Response('pass'));
         self::assertSame('pass', self::body($passed));
     }
 

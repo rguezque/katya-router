@@ -78,7 +78,7 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
      * @param array<string, mixed> $start_options
      * @return void
      * @throws RuntimeException If the session has already been started before calling this method
-     * @throws InvalidArgumentException If the session name is invalid
+     * @throws InvalidArgumentException If the session name or options are invalid
      */
     public static function configure(
         ?string $session_name = null,
@@ -87,6 +87,12 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
         if (PHP_SESSION_ACTIVE === session_status()) {
             throw new RuntimeException(
                 'Session must be configured before starting it.'
+            );
+        }
+
+        if (!empty($start_options['read_and_close'])) {
+            throw new InvalidArgumentException(
+                'The read_and_close option is incompatible with writable sessions.'
             );
         }
 
@@ -232,12 +238,12 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
      * 
      * @param bool $delete_old_session Flag for indicate regenerate session id
      * @return void
-     * @throws RuntimeException If the session ID cannot be regenerated
+     * @throws RuntimeException If the session is not active or the session ID cannot be regenerated
      */
     public function regenerateId(bool $delete_old_session = true): void
     {
         if (!$this->started()) {
-            return;
+            throw new RuntimeException('Cannot regenerate the ID of an inactive session.');
         }
 
         if (!session_regenerate_id($delete_old_session)) {
@@ -254,7 +260,7 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
      */
     public function set(string $key, mixed $value): void
     {
-        $this->start();
+        $this->namespaceData();
 
         $_SESSION[$this->namespace][$key] = $value;
     }
@@ -268,11 +274,9 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
      */
     public function get(string $key, mixed $default = null): mixed
     {
-        $this->start();
+        $data = $this->namespaceData();
 
-        $data = $_SESSION[$this->namespace] ?? [];
-
-        if (is_array($data) && array_key_exists($key, $data)) {
+        if (array_key_exists($key, $data)) {
             return $data[$key];
         }
 
@@ -286,11 +290,7 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
      */
     public function all(): array
     {
-        $this->start();
-
-        $data = $_SESSION[$this->namespace] ?? [];
-
-        return is_array($data) ? $data : [];
+        return $this->namespaceData();
     }
 
     /**
@@ -301,11 +301,7 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
      */
     public function has(string $key): bool
     {
-        $this->start();
-
-        $data = $_SESSION[$this->namespace] ?? null;
-
-        return is_array($data) && array_key_exists($key, $data);
+        return array_key_exists($key, $this->namespaceData());
     }
 
     /**
@@ -316,8 +312,9 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
      */
     public function valid(string $key): bool
     {
-        return $this->has($key)
-            && !empty($_SESSION[$this->namespace][$key]);
+        $data = $this->namespaceData();
+
+        return !empty($data[$key]);
     }
 
     /**
@@ -327,11 +324,7 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
      */
     public function count(): int
     {
-        $this->start();
-
-        $data = $_SESSION[$this->namespace] ?? [];
-
-        return is_array($data) ? count($data) : 0;
+        return count($this->namespaceData());
     }
 
     /**
@@ -342,7 +335,7 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
      */
     public function remove(string $key): void
     {
-        $this->start();
+        $this->namespaceData();
 
         unset($_SESSION[$this->namespace][$key]);
     }
@@ -354,7 +347,7 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
      */
     public function clear(): void
     {
-        $this->start();
+        $this->namespaceData();
 
         $_SESSION[$this->namespace] = [];
     }
@@ -398,12 +391,40 @@ final class Session implements BagInterface, ArgumentsInterface, Countable
      * Saves the session data and ends the session. This is useful when you want to ensure 
      * that the session data is written to storage before the script ends, especially in 
      * long-running scripts or when you want to release the session lock.
+     *
+     * @throws RuntimeException If PHP reports that the session could not be closed
      */
     public function save(): void
     {
-        if ($this->started()) {
-            session_write_close();
+        if ($this->started() && !session_write_close()) {
+            throw new RuntimeException('Unable to save and close the session.');
         }
+    }
+
+    /**
+     * Retrieve the data stored in the current session namespace.
+     * If the namespace does not exist, an empty array is returned.
+     * 
+     * @return array<mixed>
+     * @throws RuntimeException If the namespace contains data that is not an array
+     */
+    private function namespaceData(): array
+    {
+        $this->start();
+
+        if (!array_key_exists($this->namespace, $_SESSION)) {
+            return [];
+        }
+
+        $data = $_SESSION[$this->namespace];
+        if (!is_array($data)) {
+            throw new RuntimeException(sprintf(
+                'Session namespace "%s" must contain an array.',
+                $this->namespace
+            ));
+        }
+
+        return $data;
     }
 
     /**

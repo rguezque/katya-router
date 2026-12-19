@@ -594,7 +594,7 @@ try {
 
 La clase `Session` administra variables de `$_SESSION` agrupadas por _namespace_. Cada llamada a `Session::withNamespace()` crea o recupera una instancia para ese _namespace_ en el proceso actual.
 
-- `configure(?string $session_name = null, array $start_options = [])`: Configura el nombre y las opciones de la sesión antes de iniciarla. Las opciones recibidas sobrescriben las predeterminadas; las opciones predeterminadas incluyen modo estricto, cookie `HttpOnly`, `SameSite=Strict` y `Secure` cuando la petición usa HTTPS.
+- `configure(?string $session_name = null, array $start_options = [])`: Configura el nombre y las opciones de la sesión antes de iniciarla. Las opciones recibidas sobrescriben las predeterminadas; las opciones predeterminadas incluyen modo estricto, cookie `HttpOnly`, `SameSite=Strict` y `Secure` cuando PHP detecta HTTPS. No se permite activar `read_and_close`, pues impediría persistir las escrituras.
 - `withNamespace(string $namespace)`: Crea o recupera la instancia de `Session` asociada al _namespace_.
 - `withDefault()`: Crea o recupera la instancia del _namespace_ predeterminado (`app`).
 - `hasInstance(string $namespace)`: Devuelve `true` si hay una instancia registrada para ese _namespace_ en el proceso actual. No comprueba si existen datos guardados en `$_SESSION`.
@@ -602,7 +602,7 @@ La clase `Session` administra variables de `$_SESSION` agrupadas por _namespace_
 - `start()`: Inicia o retoma la sesión.
 - `started()`: Devuelve `true` si la sesión está activa.
 - `disabled()`: Devuelve `true` si las sesiones están deshabilitadas en PHP.
-- `regenerateId(bool $delete_old_session = true)`: Regenera el ID de la sesión actual.
+- `regenerateId(bool $delete_old_session = true)`: Regenera el ID de la sesión activa; lanza una excepción si no está activa.
 - `getNamespace()`: Devuelve el _namespace_ de esta instancia.
 - `set(string $key, mixed $value)`: Crea o sobrescribe una variable de sesión.
 - `get(string $key, mixed $default = null)`: Devuelve una variable de sesión; si no existe, devuelve el valor predeterminado.
@@ -611,12 +611,13 @@ La clase `Session` administra variables de `$_SESSION` agrupadas por _namespace_
 - `valid(string $key)`: Devuelve `true` si la variable existe y su valor no es vacío según PHP (`null`, `''`, `false`, `0`, `'0'` y `[]` se consideran vacíos).
 - `remove(string $key)`: Elimina una variable de sesión.
 - `clear()`: Elimina todas las variables del _namespace_ actual.
-- `save()`: Guarda los datos de sesión y cierra la sesión activa, liberando el bloqueo.
+- `save()`: Guarda los datos de sesión y cierra la sesión activa, liberando el bloqueo. Lanza una excepción si PHP indica que el cierre falló. Los errores del almacenamiento también pueden notificarse mediante advertencias de PHP.
 - `destroy()`: Destruye la sesión y, si PHP usa cookies para sesiones, intenta eliminar la cookie. Devuelve `false` si no hay una sesión activa o si falla la destrucción de la sesión o de la cookie.
 
 ```php
 Session::configure('AppSession', [
     'cookie_lifetime' => 3600,
+    'cookie_secure' => true, // Para producción con HTTPS, incluso detrás de un proxy.
 ]);
 
 $session = Session::withNamespace('my_custom_namespace');
@@ -624,6 +625,8 @@ $session->set('nombre', 'Juan');
 $session->set('edad', 30);
 $session->get('nombre');
 ```
+
+Detrás de un proxy que termina TLS, PHP puede no detectar HTTPS automáticamente. Configura `cookie_secure` explícitamente según el despliegue; la clase no confía en cabeceras enviadas por el cliente. Si ya hay una sesión activa antes de usar la clase, se utiliza la configuración con la que se inició. Un _namespace_ existente que no sea un array provoca una excepción, en lugar de tratarse como vacío.
 
 ## Servicios
 
@@ -955,23 +958,24 @@ $result = $db->transactional(function(\rguezque\Contract\ConnectionInterface $pd
 
 El método `Route::before` permite registrar _middlewares_ a nivel de router, de grupos y de rutas.
 
-Recibe un objeto que debe implementar la _interface_ `MiddlewareInterface`. Cada middleware recibe un objeto `Request` y un `Closure` que encapcula el siguiente middleware en la cadena o, en última instancia, el controlador. Para continuar el flujo, el middleware debe invocarse con el argumento `Request`.
+Recibe un objeto que debe implementar `MiddlewareInterface` y su método `process(Request $request, callable $next): Response`. El argumento `$next` representa el siguiente middleware o, en última instancia, el controlador. Para continuar el flujo, llama a `$next($request)` y devuelve su respuesta; también puedes devolver un `Response` directamente para interrumpir la cadena.
 
 Los middlewares de grupo se heredan, pero los definidos en rutas individuales tienen prioridad y no son sobreescritos.
 
 ```php
 require __DIR__.'/vendor/autoload.php';
 
-use rguezque\{Group, Katya, Request, Response, Session};
+use rguezque\{Katya, RedirectResponse, Request, Response, Session};
+use rguezque\Contract\MiddlewareInterface;
 
 $router = new Katya;
 
 class CustomMiddleware implements MiddlewareInterface {
-    public function __invoke(Request $request, callable $next) {
+    public function process(Request $request, callable $next): Response {
         $session = Session::withNamespace('mi_sesion');
         if(!$session->has('logged')) {
             $session->destroy();
-            // Devuelve una redireccionamiento
+            // Devuelve una redirección
             return new RedirectResponse('/login');
         }
 
@@ -986,7 +990,6 @@ $router->get('/user/{name}', function(Request $request) {
 ```
 
 > [!NOTE]
->
 > - El _stack_ de middlewares se ejecuta en orden inverso (LIFO) debido a su estructura en capas (_onion_). De ahí que el método se llame `before`; internamente es algo así como _"Ejecuta el controlador, pero antes ejecuta esto, pero antes esto otro..."_.
 > - Los middlewares a nivel de router se ejecutan primero, luego los de grupo y finalmente los de la ruta.
 > - Los middlewares a nivel de router se heredan a grupos y rutas; así como los middleware de grupo se heredan a sus rutas.

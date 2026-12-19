@@ -21,11 +21,20 @@ class CorsHandler implements MiddlewareInterface
     private ?HttpHeaders $cors_headers = null;
 
     /**
-     * Set CORS configuration
+     * Set CORS configuration.
+     * 
+     * @param CorsConfig $cors_config The CORS configuration object.
+     * @param bool $enabled Whether CORS handling is enabled.
      */
     public function __construct(private readonly CorsConfig $cors_config, private bool $enabled = true) {}
 
-    public function __invoke(Request $request, callable $next): Response
+    /**
+     * Process the incoming request and apply CORS handling.
+     * @param Request $request The incoming HTTP request.
+     * @param callable $next The next middleware to call.
+     * @return Response The HTTP response after applying CORS handling.
+     */
+    public function process(Request $request, callable $next): Response
     {
         // If CORS is disabled, just pass the request to the next middleware
         if (!$this->enabled) {
@@ -45,7 +54,9 @@ class CorsHandler implements MiddlewareInterface
     }
 
     /**
-     * Check if request is a CORS preflight request
+     * Check if request is a CORS preflight request.
+     * @param Request $request The incoming HTTP request.
+     * @return bool True if the request is a CORS preflight request, false otherwise.
      */
     public function isPreflight(Request $request): bool
     {
@@ -60,7 +71,10 @@ class CorsHandler implements MiddlewareInterface
     }
 
     /**
-     * Handle preflight request and return response
+     * Handle preflight request and return response.
+     *
+     * @param Request $request The incoming HTTP request.
+     * @return Response The HTTP response for the preflight request.
      */
     public function handlePreflight(Request $request): Response
     {
@@ -68,6 +82,12 @@ class CorsHandler implements MiddlewareInterface
         return $this->createPreflightResponse($this->cors_headers);
     }
 
+    /**
+     * Create a preflight response with the given CORS headers.
+     *
+     * @param HttpHeaders|null $cors_headers The resolved CORS headers.
+     * @return Response The HTTP response for the preflight request.
+     */
     private function createPreflightResponse(?HttpHeaders $cors_headers): Response
     {
         $response = new Response();
@@ -76,9 +96,9 @@ class CorsHandler implements MiddlewareInterface
     }
 
     /**
-     * Resolve CORS headers from config
+     * Resolve CORS headers from config.
      *
-     * @param Request $request Current request
+     * @param Request $request Current request.
      */
     public function resolveHeaders(Request $request): void
     {
@@ -86,7 +106,9 @@ class CorsHandler implements MiddlewareInterface
     }
 
     /**
-     * Resolve CORS headers for preflight request
+     * Resolve CORS headers for preflight request.
+     *
+     * @param Request $request The incoming HTTP request.
      */
     public function resolvePreflightHeaders(Request $request): void
     {
@@ -108,6 +130,13 @@ class CorsHandler implements MiddlewareInterface
         return $this->applyResolvedHeaders($response, $this->cors_headers);
     }
 
+    /**
+     * Apply resolved CORS headers to the response.
+     *
+     * @param Response $response The HTTP response object.
+     * @param HttpHeaders|null $cors_headers The resolved CORS headers.
+     * @return Response The HTTP response with applied CORS headers.
+     */
     private function applyResolvedHeaders(Response $response, ?HttpHeaders $cors_headers): Response
     {
         if (null === $cors_headers) {
@@ -141,7 +170,9 @@ class CorsHandler implements MiddlewareInterface
     }
 
     /**
-     * Get CORS headers collection
+     * Get CORS headers collection.
+     *
+     * @return HttpHeaders|null The resolved CORS headers, or null if none are set.
      */
     public function getHeaders(): ?HttpHeaders
     {
@@ -161,7 +192,9 @@ class CorsHandler implements MiddlewareInterface
     }
 
     /**
-     * Check if CORS is enabled
+     * Check if CORS is enabled.
+
+     * @return bool True if CORS is enabled, false otherwise.
      */
     public function isEnabled(): bool
     {
