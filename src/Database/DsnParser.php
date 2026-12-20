@@ -20,7 +20,7 @@ use InvalidArgumentException;
 use Throwable;
 
 /**
- * Parses database URLs (DSNs) and retains the most recently parsed parameters.
+ * Parses a database URL (DSN) and retains its normalized parameters.
  */
 final class DsnParser
 {
@@ -31,6 +31,19 @@ final class DsnParser
         'mysql'     => 'pdomysql',
         'mysqli'    => 'mysqli',
     ];
+
+    /** @var array<string, mixed> The parsed connection parameters */
+    private array $params = [];
+
+    /** @var bool Indicates whether the URL has already been parsed */
+    private bool $already_parsed = false;
+
+    /**
+     * @param array<string, mixed>|null $options The connection options
+     */
+    public function __construct(private readonly ?array $options = null)
+    {
+    }
 
     /**
      * Parse a database URL into an associative array.
@@ -44,13 +57,18 @@ final class DsnParser
      *     charset: string,
      *     user: string,
      *     password: string,
-     *     unix_socket: string|null
+     *     unix_socket: string|null,
+     *     options?: array<string, mixed>
      * } The normalized connection parameters
      *
      * @throws InvalidArgumentException If the URL is empty, malformed, or has an unsupported scheme
      */
     public function parse(string $url): array
     {
+        if ($this->already_parsed) {
+            return $this->params;
+        }
+
         $url = trim($url);
         if ($url === '') {
             throw new InvalidArgumentException('Database URL cannot be empty.', 400);
@@ -101,7 +119,24 @@ final class DsnParser
             'unix_socket' => trimmed_string_or_null($segments['unix_socket'] ?? null),
         ];
 
-        return $params;
+        if ($this->options !== null) {
+            $params['options'] = $this->options;
+        }
+
+        $this->already_parsed = true;
+        $this->params = $params;
+
+        return $this->params;
+    }
+
+    /**
+     * Gets the cached connection parameters.
+     *
+     * @return array<string, mixed> The connection parameters
+     */
+    public function getParams(): array
+    {
+        return $this->params;
     }
 
     /**

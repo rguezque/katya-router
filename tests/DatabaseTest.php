@@ -65,19 +65,20 @@ final class DatabaseTest extends TestCase
         }
     }
 
-    public function testDsnParserCanBeReusedForDifferentUrls(): void
+    public function testDsnParserIgnoresSubsequentUrlsAndKeepsConstructorOptions(): void
     {
-        $parser = new DsnParser();
+        $options = ['timeout' => 12];
+        $parser = new DsnParser($options);
 
-        $mysql = $parser->parse('mysql://first.example.test/first_app');
-        $mysqli = $parser->parse('mysqli://second.example.test/second_app');
+        $first = $parser->parse('mysql://first.example.test/first_app');
+        $second = $parser->parse('mysqli://second.example.test/second_app');
 
-        self::assertSame('pdomysql', $mysql['driver']);
-        self::assertSame('first.example.test', $mysql['host']);
-        self::assertSame('first_app', $mysql['db_name']);
-        self::assertSame('mysqli', $mysqli['driver']);
-        self::assertSame('second.example.test', $mysqli['host']);
-        self::assertSame('second_app', $mysqli['db_name']);
+        self::assertSame('pdomysql', $first['driver']);
+        self::assertSame('first.example.test', $first['host']);
+        self::assertSame('first_app', $first['db_name']);
+        self::assertSame($options, $first['options']);
+        self::assertSame($first, $second);
+        self::assertSame($first, $parser->getParams());
     }
 
     public function testConnectionFactoryValidatesInputAndExposesDrivers(): void

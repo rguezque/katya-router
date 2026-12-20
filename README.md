@@ -723,13 +723,28 @@ Otra alternativa es usar una _database URL_ como parámetro de conexión, a trav
 
 ```php
 use rguezque\Database\Connection;
+use rguezque\Database\DsnParser;
 
 // Con mysqli
 // 'mysqli://root:mypassword@127.0.0.1/mydatabase?charset=utf8'
 // Con PDO
-$params = (new DsnParser)->parse('pdomysql://root:mypassword@127.0.0.1:3456/mydatabase?charset=utf8');
+$params = (new DsnParser())->parse('pdomysql://root:mypassword@127.0.0.1:3456/mydatabase?charset=utf8');
 $db = Connection::create($params);
 ```
+
+Las opciones específicas del driver se configuran al construir el parser. Se añaden al arreglo devuelto en la clave `options`:
+
+```php
+use PDO;
+
+$parser = new DsnParser(options: [
+    PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+]);
+$params = $parser->parse('pdomysql://root:mypassword@127.0.0.1/mydatabase');
+$db = Connection::create($params);
+```
+
+Cada instancia de `DsnParser` procesa un solo URL: la primera llamada a `parse` guarda los parámetros y las llamadas posteriores devuelven ese mismo resultado, sin procesar el URL recibido. Crea otra instancia para parsear un URL diferente. Las opciones también deben definirse antes de parsear.
 
 Esto devolverá:
 
