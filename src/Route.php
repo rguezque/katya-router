@@ -8,6 +8,7 @@
 
 namespace rguezque;
 
+use InvalidArgumentException;
 use rguezque\Contract\MiddlewareInterface;
 use rguezque\MiddlewareTrait;
 
@@ -21,7 +22,7 @@ use rguezque\MiddlewareTrait;
  * 
  * @method string getPath() Return the route path
  * @method string getMethod() Return the route method
- * @method callable getController() Return controller
+ * @method callable|array getController() Return controller
  * @method Route before(MiddlewareInterface $middleware) Add a middleware for the route
  */
 final class Route {
@@ -45,7 +46,7 @@ final class Route {
     /**
      * Route controller
      * 
-     * @var callable
+     * @var callable|array{class-string, non-empty-string}
      */
     private $controller;
 
@@ -54,9 +55,15 @@ final class Route {
      * 
      * @param string $verb Route http method
      * @param string $path Route path
-     * @param callable $controller Route controller
+     * @param callable|array{class-string, non-empty-string} $controller Route controller
      */
-    public function __construct(string $verb, string $path, callable $controller) {
+    public function __construct(string $verb, string $path, callable|array $controller) {
+        if (is_array($controller) && !is_callable($controller)
+            && (!array_is_list($controller) || count($controller) !== 2
+                || !is_string($controller[0]) || $controller[0] === ''
+                || !is_string($controller[1]) || $controller[1] === '')) {
+            throw new InvalidArgumentException('Controller must be callable or an array containing a class name and method.');
+        }
         $this->verb = $verb;
         $this->path = $path;
         $this->controller = $controller;
@@ -83,9 +90,9 @@ final class Route {
     /**
      * Return the controller
      * 
-     * @return callable
+     * @return callable|array{class-string, non-empty-string}
      */
-    public function getController(): callable {
+    public function getController(): callable|array {
         return $this->controller;
     }
 

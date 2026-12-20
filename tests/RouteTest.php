@@ -101,6 +101,113 @@ final class RouteTest extends TestCase
         self::assertFalse($controllerCalled);
     }
 
+    public function testContainerResolvesGroupedControllerLazilyWithServicesAndRouteAttributes(): void
+    {
+        $calls = [];
+        $instance = new ResolverTestController('container');
+        $router = new Katya('/', containerResolver: static function (string $class) use (&$calls, $instance): object {
+            $calls[] = $class;
+            return $instance;
+        });
+        $router->setServices(new Services(['value' => static fn(): string => 'service']));
+        $router->group('/api', static function (Group $group): void {
+            $group->get('/items/{id}', [ResolverTestController::class, 'show']);
+        });
+
+        self::assertSame([], $calls);
+        self::assertSame('container:42:service', self::responseBody($router->run(self::request('GET', '/api/items/42'))));
+        self::assertSame([ResolverTestController::class], $calls);
+    }
+
+    public function testMiddlewareCanShortCircuitWithoutResolvingController(): void
+    {
+        $calls = 0;
+        $router = new Katya('/', containerResolver: static function (string $class) use (&$calls): object {
+            $calls++;
+            return new $class();
+        });
+        $router->get('/blocked', [ResolverTestController::class, 'show'])
+            ->before(new class implements MiddlewareInterface {
+                public function process(Request $request, callable $next): Response
+                {
+                    return new Response('blocked');
+                }
+            });
+
+        self::assertSame('blocked', self::responseBody($router->run(self::request('GET', '/blocked'))));
+        self::assertSame(0, $calls);
+    }
+
+    public function testClassControllerIsConstructedWithoutResolverAndExistingCallablesStillWork(): void
+    {
+        $router = new Katya('/');
+        $router->get('/instance/{id}', [ResolverTestController::class, 'show']);
+        $router->get('/static', [ResolverTestController::class, 'staticAction']);
+        $router->get('/object/{id}', [new ResolverTestController('existing'), 'show']);
+
+        self::assertSame('default:123:none', self::responseBody($router->run(self::request('GET', '/instance/123'))));
+        self::assertSame('static', self::responseBody($router->run(self::request('GET', '/static'))));
+        self::assertSame('existing:456:none', self::responseBody($router->run(self::request('GET', '/object/456'))));
+    }
+
+    public function testResolverIsNotUsedForClosuresOrExistingObjects(): void
+    {
+        $router = new Katya('/', containerResolver: static function (string $class): object {
+            throw new RuntimeException('Unexpected resolution');
+        });
+        $router->get('/closure', static fn(): Response => new Response('closure'));
+        $router->get('/object/{id}', [new ResolverTestController('existing'), 'show']);
+
+        self::assertSame('closure', self::responseBody($router->run(self::request('GET', '/closure'))));
+        self::assertSame('existing:1:none', self::responseBody($router->run(self::request('GET', '/object/1'))));
+    }
+
+    public function testNamedResolverRetainsAutomaticBasePathDetection(): void
+    {
+        $oldScriptName = $_SERVER['SCRIPT_NAME'] ?? null;
+        try {
+            $_SERVER['SCRIPT_NAME'] = '/app/index.php';
+            $router = new Katya(containerResolver: static fn(string $class): object => new $class('resolved'));
+            $router->get('/{id}', [ResolverTestController::class, 'show']);
+
+            self::assertSame('resolved:1:none', self::responseBody($router->run(self::request('GET', '/app/1'))));
+        } finally {
+            if ($oldScriptName === null) {
+                unset($_SERVER['SCRIPT_NAME']);
+            } else {
+                $_SERVER['SCRIPT_NAME'] = $oldScriptName;
+            }
+        }
+    }
+
+    public function testResolverMustReturnAnObject(): void
+    {
+        $router = new Katya('/', containerResolver: static fn(string $class): string => $class);
+        $router->get('/', [ResolverTestController::class, 'staticAction']);
+
+        $this->expectException(UnexpectedValueException::class);
+        $this->expectExceptionMessage('Container resolver must return an object, got type string');
+        $router->run(self::request('GET', '/'));
+    }
+
+    public function testResolverExceptionsArePropagated(): void
+    {
+        $router = new Katya('/', containerResolver: static function (string $class): object {
+            throw new RuntimeException('Resolution failed');
+        });
+        $router->get('/', [ResolverTestController::class, 'show']);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Resolution failed');
+        $router->run(self::request('GET', '/'));
+    }
+
+    public function testMalformedControllerArrayIsRejectedAtRegistration(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        (new Katya('/'))->get('/', ['missing-method']);
+    }
+
     public function testRouterAppliesBasePathAndEscapesLiteralRouteCharacters(): void
     {
         $router = new Katya('/app/');
@@ -425,5 +532,20 @@ final class RouteTest extends TestCase
     {
         $response->body->rewind();
         return $response->body->getContents();
+    }
+}
+
+final class ResolverTestController
+{
+    public function __construct(private string $source = 'default') {}
+
+    public function show(Request $request, ?Services $services = null): Response
+    {
+        return new Response($this->source . ':' . $request->getAttribute('id') . ':' . ($services?->value() ?? 'none'));
+    }
+
+    public static function staticAction(): Response
+    {
+        return new Response('static');
     }
 }

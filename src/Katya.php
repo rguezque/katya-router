@@ -35,16 +35,17 @@ use function rguezque\functions\str_path;
  * and variables to be used in controllers. See the documentation for more details.
  *
  * @see https://github.com/rguezque/katya-router
- * @method Route route(string $verb, string $path, callable $controller) Add a route to router.
- * @method Route get(string $path, callable $controller) Shortcut to add route with GET method.
- * @method Route head(string $path, callable $controller) Shortcut to add route with HEAD method.
- * @method Route post(string $path, callable $controller) Shortcut to add route with POST method.
- * @method Route put(string $path, callable $controller) Shortcut to add route with PUT method.
- * @method Route patch(string $path, callable $controller) Shortcut to add route with PATCH method.
- * @method Route delete(string $path, callable $controller) Shortcut to add route with DELETE method.
- * @method Route options(string $path, callable $controller) Shortcut to add route with OPTIONS method.
+ * @method Route route(string $verb, string $path, callable|array $controller) Add a route to router.
+ * @method Route get(string $path, callable|array $controller) Shortcut to add route with GET method.
+ * @method Route head(string $path, callable|array $controller) Shortcut to add route with HEAD method.
+ * @method Route post(string $path, callable|array $controller) Shortcut to add route with POST method.
+ * @method Route put(string $path, callable|array $controller) Shortcut to add route with PUT method.
+ * @method Route patch(string $path, callable|array $controller) Shortcut to add route with PATCH method.
+ * @method Route delete(string $path, callable|array $controller) Shortcut to add route with DELETE method.
+ * @method Route options(string $path, callable|array $controller) Shortcut to add route with OPTIONS method.
  * @method Group group(string $prefix, Closure $closure) Routes group definition under a common prefix.
  * @method Katya setServices(Services $services) Set services to use into controllers.
+ * @method Katya setContainerResolver(Closure $container_resolver) Set the container resolver closure.
  * @method ?Response run(Request $request) Start the router and return the response.
  * @method static never halt(Response $response) Stop the router and send a response. Throw a special exception containing a Response object.
  */
@@ -100,6 +101,9 @@ class Katya
     /** @var Services Services collection */
     private ?Services $services = null;
 
+    /** @var Closure|null Container resolver closure */
+    private ?Closure $container_resolver = null;
+
     /** @var string Global prefix */
     private string $basepath = '';
 
@@ -109,13 +113,17 @@ class Katya
      * @param ?string $basepath Assigns a global prefix to routes.
      * If not defined, the router will automatically detect if it
      * is nested in a subdirectory and use that as the prefix.
+     * @param (Closure(string): object)|null $container_resolver Resolves controller classes.
      */
-    public function __construct(?string $basepath = null)
+    public function __construct(?string $basepath = null, ?Services $services = null, ?Closure $container_resolver = null)
     {
         // Default router basepath
         $this->basepath = isset($basepath)
             ? str_path($basepath)
             : rtrim(str_replace('\\', '/', rawurldecode(dirname($_SERVER['SCRIPT_NAME'] ?? '/'))), '/\\');
+        
+        $this->services = $services;
+        $this->container_resolver = $container_resolver;
     }
 
     /**
@@ -131,15 +139,27 @@ class Katya
     }
 
     /**
+     * Set the container resolver closure.
+     *
+     * @param Closure $container_resolver The container resolver closure
+     * @return Katya
+     */
+    public function setContainerResolver(Closure $container_resolver): Katya
+    {
+        $this->container_resolver = $container_resolver;
+        return $this;
+    }
+
+    /**
      * Shortcut to add route with GET method.
      *
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http request method isn't supported
      * @throws InvalidArgumentException When a route pattern is invalid
      */
-    public function get(string $path, callable $controller): Route
+    public function get(string $path, callable|array $controller): Route
     {
         return $this->route(self::GET, $path, $controller);
     }
@@ -148,11 +168,11 @@ class Katya
      * Shortcut to add route with HEAD method.
      *
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http request method isn't supported
      */
-    public function head(string $path, callable $controller): Route
+    public function head(string $path, callable|array $controller): Route
     {
         return $this->route(self::HEAD, $path, $controller);
     }
@@ -161,11 +181,11 @@ class Katya
      * Shortcut to add route with POST method.
      *
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http request method isn't supported
      */
-    public function post(string $path, callable $controller): Route
+    public function post(string $path, callable|array $controller): Route
     {
         return $this->route(self::POST, $path, $controller);
     }
@@ -174,11 +194,11 @@ class Katya
      * Shortcut to add route with PUT method.
      *
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http request method isn't supported
      */
-    public function put(string $path, callable $controller): Route
+    public function put(string $path, callable|array $controller): Route
     {
         return $this->route(self::PUT, $path, $controller);
     }
@@ -187,11 +207,11 @@ class Katya
      * Shortcut to add route with PATCH method.
      *
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http request method isn't supported
      */
-    public function patch(string $path, callable $controller): Route
+    public function patch(string $path, callable|array $controller): Route
     {
         return $this->route(self::PATCH, $path, $controller);
     }
@@ -200,11 +220,11 @@ class Katya
      * Shortcut to add route with DELETE method.
      *
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http request method isn't supported
      */
-    public function delete(string $path, callable $controller): Route
+    public function delete(string $path, callable|array $controller): Route
     {
         return $this->route(self::DELETE, $path, $controller);
     }
@@ -213,11 +233,11 @@ class Katya
      * Shortcut to add route with OPTIONS method.
      *
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http request method isn't supported
      */
-    public function options(string $path, callable $controller): Route
+    public function options(string $path, callable|array $controller): Route
     {
         return $this->route(self::OPTIONS, $path, $controller);
     }
@@ -227,12 +247,12 @@ class Katya
      *
      * @param string $verb The allowed route http method
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http request method isn't supported
      * @throws InvalidArgumentException When a route pattern is invalid
      */
-    public function route(string $verb, string $path, callable $controller): Route
+    public function route(string $verb, string $path, callable|array $controller): Route
     {
         $verb = strtoupper(trim($verb));
         $path = str_path($path);
@@ -383,12 +403,25 @@ class Katya
         $request = $request->withAddedAttributes($arguments);
         $services = $this->services;
 
-        $controller = $route->getController();
-        if (!is_null($services)) {
-            $next = fn($request) => call_user_func($controller, $request, $services);
-        } else {
-            $next = fn($request) => call_user_func($controller, $request);
-        }
+        $next = function ($request) use ($route, $services) {
+            $controller = $route->getController();
+            if (is_array($controller) && is_string($controller[0])) {
+                if ($this->container_resolver !== null) {
+                    $instance = ($this->container_resolver)($controller[0]);
+                    if (!is_object($instance)) {
+                        throw new UnexpectedValueException(sprintf('Container resolver must return an object, got type %s', get_debug_type($instance)));
+                    }
+                    $controller = [$instance, $controller[1]];
+                } elseif (!is_callable($controller)) {
+                    $class = $controller[0];
+                    $controller = [new $class(), $controller[1]];
+                }
+            }
+
+            return $services !== null
+                ? call_user_func($controller, $request, $services)
+                : call_user_func($controller, $request);
+        };
 
         $global_middlewares = array_merge($route->getMiddlewares(), $this->getMiddlewares());
         foreach ($global_middlewares as $middleware) {

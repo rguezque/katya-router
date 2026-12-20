@@ -21,14 +21,14 @@ use rguezque\MiddlewareTrait;
  * You can define routes using different HTTP methods (GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS)
  * and apply middleware (hooks) that will be executed before the route controller.
  * 
- * @method Route route(string $verb, string $path, callable $controller)
- * @method Route get(string $path, callable $controller)
- * @method Route head(string $path, callable $controller)
- * @method Route post(string $path, callable $controller)
- * @method Route put(string $path, callable $controller)
- * @method Route patch(string $path, callable $controller)
- * @method Route delete(string $path, callable $controller)
- * @method Route options(string $path, callable $controller)
+ * @method Route route(string $verb, string $path, callable|array $controller)
+ * @method Route get(string $path, callable|array $controller)
+ * @method Route head(string $path, callable|array $controller)
+ * @method Route post(string $path, callable|array $controller)
+ * @method Route put(string $path, callable|array $controller)
+ * @method Route patch(string $path, callable|array $controller)
+ * @method Route delete(string $path, callable|array $controller)
+ * @method Route options(string $path, callable|array $controller)
  * @method Group before(MiddlewareInterface $middleware)
  */
 class Group {
@@ -74,11 +74,11 @@ class Group {
      * 
      * @param string $verb The allowed route http method
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http method isn't allowed
      */
-    public function route(string $verb, string $path, callable $controller): Route {
+    public function route(string $verb, string $path, callable|array $controller): Route {
         $route = $this->router->route($verb, $this->prefix.$path, $controller);
         return $this->applyGroupSettings($route);
     }
@@ -87,11 +87,11 @@ class Group {
      * Shortcut to add route with GET method
      * 
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http method isn't allowed
      */
-    public function get(string $path, callable $controller): Route {
+    public function get(string $path, callable|array $controller): Route {
         $route = $this->router->get($this->prefix.$path, $controller);
         return $this->applyGroupSettings($route);
     }
@@ -100,11 +100,11 @@ class Group {
      * Shortcut to add route with HEAD method
      *
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http method isn't allowed
      */
-    public function head(string $path, callable $controller): Route {
+    public function head(string $path, callable|array $controller): Route {
         $route = $this->router->head($this->prefix.$path, $controller);
         return $this->applyGroupSettings($route);
     }
@@ -113,11 +113,11 @@ class Group {
      * Shortcut to add route with POST method
      * 
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http method isn't allowed
      */
-    public function post(string $path, callable $controller): Route {
+    public function post(string $path, callable|array $controller): Route {
         $route = $this->router->post($this->prefix.$path, $controller);
         return $this->applyGroupSettings($route);
     }
@@ -126,11 +126,11 @@ class Group {
      * Shortcut to add route with PUT method
      * 
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http method isn't allowed
      */
-    public function put(string $path, callable $controller): Route {
+    public function put(string $path, callable|array $controller): Route {
         $route = $this->router->put($this->prefix.$path, $controller);
         return $this->applyGroupSettings($route);
     }
@@ -139,11 +139,11 @@ class Group {
      * Shortcut to add route with PATCH method
      * 
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http method isn't allowed
      */
-    public function patch(string $path, callable $controller): Route {
+    public function patch(string $path, callable|array $controller): Route {
         $route = $this->router->patch($this->prefix.$path, $controller);
         return $this->applyGroupSettings($route);
     }
@@ -152,11 +152,11 @@ class Group {
      * Shortcut to add route with DELETE method
      * 
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http method isn't allowed
      */
-    public function delete(string $path, callable $controller): Route {
+    public function delete(string $path, callable|array $controller): Route {
         $route = $this->router->delete($this->prefix.$path, $controller);
         return $this->applyGroupSettings($route);
     }
@@ -165,11 +165,11 @@ class Group {
      * Shortcut to add route with OPTIONS method
      *
      * @param string $path The route path
-     * @param callable $controller The route controller
+     * @param callable|array{class-string, non-empty-string} $controller The route controller
      * @return Route
      * @throws UnsupportedRequestMethodException When the http method isn't allowed
      */
-    public function options(string $path, callable $controller): Route {
+    public function options(string $path, callable|array $controller): Route {
         $route = $this->router->options($this->prefix.$path, $controller);
         return $this->applyGroupSettings($route);
     }

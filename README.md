@@ -149,7 +149,7 @@ try {
 (new SapiEmitter)->emit($response);
 ```
 
-El router acepta un prefijo global, este se aplica a cada una de las rutas que se definan.
+El constructor acepta tres parámetros opcionales: `basepath`, `services` y `container_resolver`. El `basepath` es un prefijo global que se aplica a cada ruta. Si se omite, se detecta a partir del directorio de `$_SERVER['SCRIPT_NAME']`. Especifícalo cuando el prefijo público difiera del directorio del script (por ejemplo, detrás de un proxy); utiliza `/` para no aplicar ningún prefijo.
 
 ```php
 $katya = new Katya('/nombre_directorio_base');
@@ -157,7 +157,7 @@ $katya = new Katya('/nombre_directorio_base');
 
 Las rutas literales tienen prioridad sobre las rutas con comodines para el mismo método. Entre rutas con comodines se usa el orden de registro. Las rutas literales se buscan por índice; las rutas con comodines se prueban en orden.
 
-El router puede lanzar `RouteNotFoundException` cuando no se encuentra una ruta, `UnsupportedRequestMethodException` cuando el método de petición no está soportado, `UnexpectedValueException` cuando el controlador no devuelve un `Response` y `DuplicityException` si se registran rutas duplicadas con el mismo método y ruta. La validación de duplicados ocurre al ejecutar `run`. Utiliza bloques `try-catch` para atraparlas y manejar el `Response` apropiado.
+El router puede lanzar `RouteNotFoundException` cuando no se encuentra una ruta, `UnsupportedRequestMethodException` cuando el método de petición no está soportado, `UnexpectedValueException` cuando el controlador no devuelve un `Response` o el resolver no devuelve un objeto, y `DuplicityException` si se registran rutas duplicadas con el mismo método y ruta. La validación de duplicados ocurre al ejecutar `run`. Utiliza bloques `try-catch` para atraparlas y manejar el `Response` apropiado.
 
 Al registrar un patrón inválido se lanza `InvalidArgumentException`; si PCRE falla durante una búsqueda, se lanza `RuntimeException`. Si falla la definición de un grupo, el router descarta las rutas y grupos que esa definición haya agregado para permitir un reintento; no revierte efectos externos de la closure.
 
@@ -229,7 +229,7 @@ $katya->post('/', function(Request $request) {
 
 ### Controladores
 
-Los controladores pueden ser: una función anónima, un método estático o un método de un objeto.
+Los controladores pueden ser: una función anónima, un método estático o un método de un objeto. Para un método de instancia también se puede registrar `[Clase::class, 'método']`.
 
 ```php
 // Usando una función anónima
@@ -238,16 +238,36 @@ $katya->get('/user', function(Request $request) {
 });
 
 // Usando un método estático
-$katya->get('/user', ['App\Controller\GreetingController', 'showProfileAction']);
-// o bien
+$katya->get('/greeting', ['App\Controller\GreetingController', 'showAction']);
+
+// Usando un método de instancia por nombre de clase
 use App\Controller\UserController;
 $katya->get('/user', [UserController::class, 'showProfileAction']);
 $katya->get('/user/permissions', [UserController::class, 'showPermissionsAction']);
 
-// Usando un método de un objeto
+// Usando un método de un objeto ya instanciado
 $user = new App\Controller\UserController();
-$katya->get('/user', [$user, 'showProfileAction']);
+$katya->get('/user/profile', [$user, 'showProfileAction']);
 ```
+
+Para obtener controladores desde un contenedor, proporciona una closure que reciba el nombre de la clase y devuelva una instancia:
+
+```php
+$katya = new Katya(
+    container_resolver: static fn(string $class): object => $container->get($class)
+);
+$katya->get('/user', [UserController::class, 'showProfileAction']);
+```
+
+También puedes asignar o reemplazar el resolver después de crear el router:
+
+```php
+$katya->setContainerResolver(
+    static fn(string $class): object => $container->get($class)
+);
+```
+
+El _resolver_ se ejecuta cuando se invoca un controlador registrado como `[Clase::class, 'método']`, incluso si el método es estático. No se ejecuta si un middleware interrumpe la petición, ni para funciones u objetos ya instanciados. Sin _resolver_, se crea una instancia sin argumentos de constructor para los métodos de instancia; los métodos estáticos se ejecutan directamente. Las excepciones del _resolver_ o del constructor se propagan; si el _resolver_ no devuelve un objeto, se lanza `UnexpectedValueException`.
 
 > [!TIP]
 > Nombra las clases con el sufijo `Controller` y los métodos con el sufijo `Action` para identificarlos mejor.
@@ -632,7 +652,11 @@ Detrás de un proxy que termina TLS, PHP puede no detectar HTTPS automáticament
 
 La clase `Services` sirve para registrar servicios que se utilizarán en todo el proyecto. Con el método `Services::register` agregamos un servicio, este recibe 2 parámetros, un nombre y una función anónima. Para quitar un servicio `Services::unregister` recibe el nombre del servicio (o servicios, separados por coma) a eliminar.
 
-Para asignarlos al router se envía el objeto `Services` a través del método `Katya::setServices`, a partir de aquí, cada controlador recibirá como segundo argumento la instancia de `Services`. Un servicio es invocado como si fuera un método más de la clase o bien como si fuera un atributo en contexto de objeto.
+Para asignarlos al router se envía el objeto `Services` mediante el parámetro `services` del constructor o el método `Katya::setServices`. Cada controlador recibirá como segundo argumento la instancia de `Services`, también cuando se resuelva desde un contenedor. Un servicio es invocado como si fuera un método más de la clase o bien como si fuera un atributo en contexto de objeto.
+
+```php
+$router = new Katya(services: $services);
+```
 
 Todas las rutas y grupos reciben la misma colección de servicios. La colección no limita el acceso a un subconjunto por ruta.
 
