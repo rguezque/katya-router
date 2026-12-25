@@ -37,7 +37,7 @@ final class RouteTest extends TestCase
         self::assertSame('get', $route->getMethod());
         self::assertSame($controller, $route->getController());
         self::assertFalse($route->hasMiddlewares());
-        self::assertSame($route, $route->before($middleware));
+        self::assertSame($route, $route->middleware($middleware));
         self::assertSame([$middleware], $route->getMiddlewares());
         self::assertTrue($route->hasMiddlewares());
     }
@@ -69,15 +69,97 @@ final class RouteTest extends TestCase
             }
         };
 
-        $router->before($globalMiddleware);
+        $router->middleware($globalMiddleware);
         $router->get('/users/{id:\\d+}', static function (Request $request): Response {
             return new Response($request->getAttribute('id'));
-        })->before($routeMiddleware);
+        })->middleware($routeMiddleware);
 
         $response = $router->run(self::request('GET', '/users/42/'));
 
         self::assertSame('42', self::responseBody($response));
         self::assertSame(['global-before', 'route-before', 'route-after', 'global-after'], $events);
+    }
+
+    public function testMiddlewareRunsInRegistrationOrderAcrossRouterGroupAndRoute(): void
+    {
+        $router = new Katya('/');
+        $events = [];
+        $middleware = static function (string $name) use (&$events): MiddlewareInterface {
+            return new class($name, $events) implements MiddlewareInterface {
+                public function __construct(private string $name, private array &$events) {}
+
+                public function process(Request $request, callable $next): Response
+                {
+                    $this->events[] = $this->name . '-before';
+                    $response = $next($request);
+                    $this->events[] = $this->name . '-after';
+                    return $response;
+                }
+            };
+        };
+
+        $router->middleware($middleware('global-1'))->middleware($middleware('global-2'));
+        $router->group('/api', static function (Group $group) use ($middleware, &$events): void {
+            $group->get('/items', static function () use (&$events): Response {
+                $events[] = 'controller';
+                return new Response('ok');
+            })->middleware($middleware('route-1'))->middleware($middleware('route-2'));
+        })->middleware($middleware('group-1'))->middleware($middleware('group-2'));
+
+        $response = $router->run(self::request('GET', '/api/items'));
+
+        self::assertSame('ok', self::responseBody($response));
+        self::assertSame([
+            'global-1-before', 'global-2-before',
+            'group-1-before', 'group-2-before',
+            'route-1-before', 'route-2-before', 'controller',
+            'route-2-after', 'route-1-after',
+            'group-2-after', 'group-1-after',
+            'global-2-after', 'global-1-after',
+        ], $events);
+    }
+
+    public function testGroupMiddlewareCanShortCircuitBeforeRouteMiddleware(): void
+    {
+        $router = new Katya('/');
+        $events = [];
+        $router->middleware(new class($events) implements MiddlewareInterface {
+            public function __construct(private array &$events) {}
+
+            public function process(Request $request, callable $next): Response
+            {
+                $this->events[] = 'global';
+                return $next($request);
+            }
+        });
+        $router->group('/api', static function (Group $group) use (&$events): void {
+            $group->get('/items', static function () use (&$events): Response {
+                $events[] = 'controller';
+                return new Response('controller');
+            })->middleware(new class($events) implements MiddlewareInterface {
+                public function __construct(private array &$events) {}
+
+                public function process(Request $request, callable $next): Response
+                {
+                    $this->events[] = 'route';
+                    return $next($request);
+                }
+            });
+        })->middleware(new class($events) implements MiddlewareInterface {
+            public function __construct(private array &$events) {}
+
+            public function process(Request $request, callable $next): Response
+            {
+                $this->events[] = 'group';
+                return new Response('blocked', 403);
+            }
+        });
+
+        $response = $router->run(self::request('GET', '/api/items'));
+
+        self::assertSame(403, $response->getStatusCode());
+        self::assertSame('blocked', self::responseBody($response));
+        self::assertSame(['global', 'group'], $events);
     }
 
     public function testMiddlewareCanReturnWithoutCallingTheNextHandler(): void
@@ -87,7 +169,7 @@ final class RouteTest extends TestCase
         $router->get('/protected', static function () use (&$controllerCalled): Response {
             $controllerCalled = true;
             return new Response('controller');
-        })->before(new class implements MiddlewareInterface {
+        })->middleware(new class implements MiddlewareInterface {
             public function process(Request $request, callable $next): Response
             {
                 return new Response('blocked', 403);
@@ -105,7 +187,7 @@ final class RouteTest extends TestCase
     {
         $calls = [];
         $instance = new ResolverTestController('container');
-        $router = new Katya('/', containerResolver: static function (string $class) use (&$calls, $instance): object {
+        $router = new Katya('/', container_resolver: static function (string $class) use (&$calls, $instance): object {
             $calls[] = $class;
             return $instance;
         });
@@ -122,12 +204,12 @@ final class RouteTest extends TestCase
     public function testMiddlewareCanShortCircuitWithoutResolvingController(): void
     {
         $calls = 0;
-        $router = new Katya('/', containerResolver: static function (string $class) use (&$calls): object {
+        $router = new Katya('/', container_resolver: static function (string $class) use (&$calls): object {
             $calls++;
             return new $class();
         });
         $router->get('/blocked', [ResolverTestController::class, 'show'])
-            ->before(new class implements MiddlewareInterface {
+            ->middleware(new class implements MiddlewareInterface {
                 public function process(Request $request, callable $next): Response
                 {
                     return new Response('blocked');
@@ -152,7 +234,7 @@ final class RouteTest extends TestCase
 
     public function testResolverIsNotUsedForClosuresOrExistingObjects(): void
     {
-        $router = new Katya('/', containerResolver: static function (string $class): object {
+        $router = new Katya('/', container_resolver: static function (string $class): object {
             throw new RuntimeException('Unexpected resolution');
         });
         $router->get('/closure', static fn(): Response => new Response('closure'));
@@ -167,7 +249,7 @@ final class RouteTest extends TestCase
         $oldScriptName = $_SERVER['SCRIPT_NAME'] ?? null;
         try {
             $_SERVER['SCRIPT_NAME'] = '/app/index.php';
-            $router = new Katya(containerResolver: static fn(string $class): object => new $class('resolved'));
+            $router = new Katya(container_resolver: static fn(string $class): object => new $class('resolved'));
             $router->get('/{id}', [ResolverTestController::class, 'show']);
 
             self::assertSame('resolved:1:none', self::responseBody($router->run(self::request('GET', '/app/1'))));
@@ -182,7 +264,7 @@ final class RouteTest extends TestCase
 
     public function testResolverMustReturnAnObject(): void
     {
-        $router = new Katya('/', containerResolver: static fn(string $class): string => $class);
+        $router = new Katya('/', container_resolver: static fn(string $class): string => $class);
         $router->get('/', [ResolverTestController::class, 'staticAction']);
 
         $this->expectException(UnexpectedValueException::class);
@@ -192,7 +274,7 @@ final class RouteTest extends TestCase
 
     public function testResolverExceptionsArePropagated(): void
     {
-        $router = new Katya('/', containerResolver: static function (string $class): object {
+        $router = new Katya('/', container_resolver: static function (string $class): object {
             throw new RuntimeException('Resolution failed');
         });
         $router->get('/', [ResolverTestController::class, 'show']);
@@ -461,7 +543,7 @@ final class RouteTest extends TestCase
                 return new Response($request->getAttribute('middleware') . ':' . $services->db());
             });
         });
-        $group->before($middleware);
+        $group->middleware($middleware);
 
         $response = $router->run(self::request('GET', '/api/items'));
 

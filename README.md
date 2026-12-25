@@ -995,11 +995,11 @@ $result = $db->transactional(function(\rguezque\Contract\ConnectionInterface $pd
 
 ## Middlewares
 
-El método `Route::before` permite registrar _middlewares_ a nivel de router, de grupos y de rutas.
+El método `Katya::middleware` permite registrar _middlewares_ a nivel de router, `Group::middleware` a nivel de grupos y `Route::middleware` a nivel de rutas.
 
 Recibe un objeto que debe implementar `MiddlewareInterface` y su método `process(Request $request, callable $next): Response`. El argumento `$next` representa el siguiente middleware o, en última instancia, el controlador. Para continuar el flujo, llama a `$next($request)` y devuelve su respuesta; también puedes devolver un `Response` directamente para interrumpir la cadena.
 
-Los middlewares de grupo se heredan, pero los definidos en rutas individuales tienen prioridad y no son sobreescritos.
+Los middlewares de grupo se heredan y se ejecutan antes de los definidos en rutas individuales; ninguno sobrescribe a otro.
 
 ```php
 require __DIR__.'/vendor/autoload.php';
@@ -1025,12 +1025,12 @@ class CustomMiddleware implements MiddlewareInterface {
 $router->get('/user/{name}', function(Request $request) {
     $username = $request->getAttribute('name');
     return new Response(sprintf('The actual user is: %s', $username));
-})->before(new CustomMiddleware);
+})->middleware(new CustomMiddleware);
 ```
 
 > [!NOTE]
-> - El _stack_ de middlewares se ejecuta en orden inverso (LIFO) debido a su estructura en capas (_onion_). De ahí que el método se llame `before`; internamente es algo así como _"Ejecuta el controlador, pero antes ejecuta esto, pero antes esto otro..."_.
-> - Los middlewares a nivel de router se ejecutan primero, luego los de grupo y finalmente los de la ruta.
+> - Los middlewares procesan la solicitud en el orden en que se registran dentro de cada nivel: primero los del router, luego los del grupo y finalmente los de la ruta.
+> - Al regresar de `$next`, la respuesta recorre las capas en orden inverso.
 > - Los middlewares a nivel de router se heredan a grupos y rutas; así como los middleware de grupo se heredan a sus rutas.
 
 ## Intercambio de recursos de origen cruzado (CORS)
@@ -1076,7 +1076,7 @@ Asigna la configuración de CORS al middleware predefinido `CorsHandler` que se 
 $cors_handler = new CorsHandler($cors_config);
 // Se asigna al router
 $router = new Katya();
-$router->before($cors_handler);
+$router->middleware($cors_handler);
 ```
 
 El manejo de CORS está habilitado por defecto. Puedes deshabilitarlo o habilitarlo en cualquier momento con `setEnabled(bool $enabled)`. Cuando está deshabilitado, `CorsHandler` pasa la solicitud al siguiente middleware sin procesar solicitudes preflight ni agregar encabezados CORS. Usa `isEnabled()` para consultar el estado actual:

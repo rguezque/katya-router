@@ -423,8 +423,8 @@ class Katya
                 : call_user_func($controller, $request);
         };
 
-        $global_middlewares = array_merge($route->getMiddlewares(), $this->getMiddlewares());
-        foreach ($global_middlewares as $middleware) {
+        $middlewares = array_merge($this->getMiddlewares(), $route->getMiddlewares());
+        foreach (array_reverse($middlewares) as $middleware) {
             $next = fn($request) => $middleware->process($request, $next);
         }
 

@@ -5,7 +5,7 @@ namespace rguezque;
 use rguezque\Contract\MiddlewareInterface;
 
 /**
- * @method self before(MiddlewareInterface $middleware) Add a middleware to exec before the route controller.
+ * @method self middleware(MiddlewareInterface $middleware) Add a middleware to exec before the route controller.
  * @method array getMiddlewares() Return the middlewares array.
  * @method bool hasMiddlewares() Return true if the router, group or route has at least one middleware.
  */
@@ -23,7 +23,7 @@ trait MiddlewareTrait {
      * @param MiddlewareInterface $middleware Middleware object.
      * @return self
      */
-    public function before(MiddlewareInterface $middleware): self
+    public function middleware(MiddlewareInterface $middleware): self
     {
         $this->before[] = $middleware;
         return $this;
