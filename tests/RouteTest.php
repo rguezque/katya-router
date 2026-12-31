@@ -391,6 +391,76 @@ final class RouteTest extends TestCase
         self::assertSame('first dynamic', self::responseBody($router->run(self::request('GET', '/users/123'))));
     }
 
+    public function testDynamicRouteBucketsPreserveOrderWithFallbackPatterns(): void
+    {
+        $fallbackFirst = new Katya('/');
+        $fallbackFirst->get('/{slug}/fixed', static fn(): Response => new Response('fallback'));
+        $fallbackFirst->get('/users/{id}', static fn(): Response => new Response('static segment'));
+
+        self::assertSame(
+            'fallback',
+            self::responseBody($fallbackFirst->run(self::request('GET', '/users/fixed')))
+        );
+
+        $staticSegmentFirst = new Katya('/');
+        $staticSegmentFirst->get('/users/{id}', static fn(): Response => new Response('static segment'));
+        $staticSegmentFirst->get('/{slug}/fixed', static fn(): Response => new Response('fallback'));
+
+        self::assertSame(
+            'static segment',
+            self::responseBody($staticSegmentFirst->run(self::request('GET', '/users/fixed')))
+        );
+
+        $regexWithSlash = new Katya('/');
+        $regexWithSlash->get('/{path:.+}/fixed', static fn(): Response => new Response('regex fallback'));
+        $regexWithSlash->get('/users/{id}', static fn(): Response => new Response('static segment'));
+
+        self::assertSame(
+            'regex fallback',
+            self::responseBody($regexWithSlash->run(self::request('GET', '/users/fixed')))
+        );
+
+        $percentPrefix = new Katya('/');
+        $percentPrefix->get('/literal%/{id}', static fn(Request $request): Response => new Response($request->getAttribute('id')));
+
+        self::assertSame(
+            '42',
+            self::responseBody($percentPrefix->run(self::request('GET', '/literal%25/42')))
+        );
+    }
+
+    public function testCachedMiddlewareStackInvalidatesAfterMiddlewareIsAdded(): void
+    {
+        $router = new Katya('/');
+        $events = [];
+        $route = $router->get('/cached', static fn(): Response => new Response('ok'));
+
+        self::assertSame('ok', self::responseBody($router->run(self::request('GET', '/cached'))));
+
+        $router->middleware(new class($events) implements MiddlewareInterface {
+            public function __construct(private array &$events) {}
+
+            public function process(Request $request, callable $next): Response
+            {
+                $this->events[] = 'global';
+                return $next($request);
+            }
+        });
+        self::assertSame('ok', self::responseBody($router->run(self::request('GET', '/cached'))));
+
+        $route->middleware(new class($events) implements MiddlewareInterface {
+            public function __construct(private array &$events) {}
+
+            public function process(Request $request, callable $next): Response
+            {
+                $this->events[] = 'route';
+                return $next($request);
+            }
+        });
+        self::assertSame('ok', self::responseBody($router->run(self::request('GET', '/cached'))));
+        self::assertSame(['global', 'global', 'route'], $events);
+    }
+
     public function testRouteShortcutsAndMethodNormalization(): void
     {
         $router = new Katya('/');

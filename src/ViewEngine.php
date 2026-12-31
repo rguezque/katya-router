@@ -87,6 +87,13 @@ class ViewEngine
     private array $asset_cache = [];
 
     /**
+     * Resolved template paths for the current top-level render.
+     *
+     * @var array<string, string>
+     */
+    private array $template_path_cache = [];
+
+    /**
      * In-memory cache for real base directories (Performance optimization)
      *
      * @var array<string, string>
@@ -148,6 +155,7 @@ class ViewEngine
             $this->sections = [];
             $this->section_stack = [];
             $this->layout = null;
+            $this->template_path_cache = [];
         } else {
             $previous_state = [$this->sections, $this->section_stack, $this->layout];
             $this->sections = [];
@@ -175,6 +183,7 @@ class ViewEngine
                 $this->sections = [];
                 $this->section_stack = [];
                 $this->layout = null;
+                $this->template_path_cache = [];
             } else {
                 [$this->sections, $this->section_stack, $this->layout] = $previous_state;
             }
@@ -285,11 +294,20 @@ class ViewEngine
 
         $real_base_dir = $this->real_base_dirs[$base_dir];
         $candidate = $base_dir . $view;
-        clearstatcache(true, $candidate);
-        $template_file = realpath($candidate);
         $base_prefix = rtrim($real_base_dir, DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR;
+        $template_file = $this->template_path_cache[$candidate] ?? null;
 
-        if ($template_file === false || !str_starts_with($template_file, $base_prefix)
+        if ($template_file === null) {
+            clearstatcache(true, $candidate);
+            $template_file = realpath($candidate);
+
+            if ($template_file === false || !str_starts_with($template_file, $base_prefix)
+                || !is_file($template_file) || !is_readable($template_file)) {
+                throw new FileNotFoundException(sprintf('The template "%s" was not found', $view));
+            }
+
+            $this->template_path_cache[$candidate] = $template_file;
+        } elseif (!str_starts_with($template_file, $base_prefix)
             || !is_file($template_file) || !is_readable($template_file)) {
             throw new FileNotFoundException(sprintf('The template "%s" was not found', $view));
         }

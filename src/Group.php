@@ -191,7 +191,7 @@ class Group {
         // Add group middlewares to routes
         if ([] !== $this->before) {
             foreach($this->before as $middleware) {
-                $route->before($middleware);
+                $route->middleware($middleware);
             }
         }
 

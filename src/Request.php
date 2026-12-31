@@ -252,7 +252,12 @@ final class Request
      */
     public function getAttribute(string $name, mixed $default = null): mixed
     {
-        return $this->getAttributes()->get($name, $default);
+        $name = trim($name);
+        if (is_numeric($name) || !array_key_exists($name, $this->attributes)) {
+            return $default;
+        }
+
+        return $this->attributes[$name];
     }
 
     /**

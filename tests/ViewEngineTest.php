@@ -286,6 +286,22 @@ final class ViewEngineTest extends TestCase
         $views->fetch('temporary');
     }
 
+    public function testTemplatePathCacheIsSharedByNestedRendersButClearedForNextFetch(): void
+    {
+        $this->write(
+            $this->templates . '/page.view.php',
+            '<?php $this->insert(\'partial\'); $this->insert(\'partial\'); ?>'
+        );
+        $this->write($this->templates . '/partial.view.php', 'partial');
+        $views = new ViewEngine($this->templates);
+
+        self::assertSame('partialpartial', $views->fetch('page'));
+
+        unlink($this->templates . '/partial.view.php');
+        $this->expectException(FileNotFoundException::class);
+        $views->fetch('page');
+    }
+
     public function testAssetBuildsVersionedRootRelativeUrlAndRejectsMissingFiles(): void
     {
         $asset = $this->assetDirectory . '/app.css';

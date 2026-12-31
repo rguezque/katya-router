@@ -95,6 +95,21 @@ class Katya
     /** @var array<string, list<Route>> Parameterized routes in registration order */
     private array $dynamic_routes = [];
 
+    /** @var array<string, array<string, list<int>>> Dynamic route positions indexed by their first static segment */
+    private array $dynamic_routes_by_first_segment = [];
+
+    /** @var array<string, list<int>> Dynamic route positions without a static first segment */
+    private array $dynamic_routes_without_static_first_segment = [];
+
+    /**
+     * @var array<int, array{
+     *     router_version: int,
+     *     route_version: int,
+     *     pipeline: ?Closure
+     * }>
+     */
+    private array $middleware_pipeline_cache = [];
+
     /** @var bool Whether duplicate route validation is current */
     private bool $routes_validated = false;
 
@@ -261,11 +276,17 @@ class Katya
         }
         $route = new Route($verb, $path, $controller);
         $full_path = str_path($this->basepath . $route->getPath());
-        [$pattern, $has_wildcards] = $this->getPattern($full_path);
+        [$pattern, $has_wildcards, $first_segment] = $this->getPattern($full_path);
         $this->routes[$verb][] = $route;
         if ($has_wildcards) {
             $this->route_patterns[spl_object_id($route)] = $pattern;
+            $position = count($this->dynamic_routes[$verb] ?? []);
             $this->dynamic_routes[$verb][] = $route;
+            if ($first_segment === null) {
+                $this->dynamic_routes_without_static_first_segment[$verb][] = $position;
+            } else {
+                $this->dynamic_routes_by_first_segment[$verb][$first_segment][] = $position;
+            }
         } else {
             $literal_path = str_replace('%', '%25', $full_path);
             $this->literal_routes[$verb][$literal_path] ??= $route;
@@ -301,6 +322,8 @@ class Katya
                 $this->route_patterns,
                 $this->literal_routes,
                 $this->dynamic_routes,
+                $this->dynamic_routes_by_first_segment,
+                $this->dynamic_routes_without_static_first_segment,
                 $this->groups,
                 $this->routes_validated,
             ];
@@ -312,9 +335,12 @@ class Katya
                     $this->route_patterns,
                     $this->literal_routes,
                     $this->dynamic_routes,
+                    $this->dynamic_routes_by_first_segment,
+                    $this->dynamic_routes_without_static_first_segment,
                     $this->groups,
                     $this->routes_validated,
                 ] = $previous;
+                $this->middleware_pipeline_cache = [];
                 throw $exception;
             }
             $this->processed_groups++;
@@ -382,7 +408,32 @@ class Katya
         $route = $this->literal_routes[$request_method][$request_uri] ?? null;
         $arguments = [];
         if ($route === null) {
-            foreach ($this->dynamic_routes[$request_method] ?? [] as $candidate) {
+            $dynamic_routes = $this->dynamic_routes[$request_method] ?? [];
+            $segment_end = strpos($request_uri, '/', 1);
+            $first_segment = false === $segment_end
+                ? $request_uri
+                : substr($request_uri, 0, $segment_end);
+            $matching_positions = $this->dynamic_routes_by_first_segment[$request_method][$first_segment] ?? [];
+            $fallback_positions = $this->dynamic_routes_without_static_first_segment[$request_method] ?? [];
+            $matching_count = count($matching_positions);
+            $fallback_count = count($fallback_positions);
+            $matching_index = 0;
+            $fallback_index = 0;
+
+            while ($matching_index < $matching_count || $fallback_index < $fallback_count) {
+                if (
+                    $fallback_index >= $fallback_count
+                    || (
+                        $matching_index < $matching_count
+                        && $matching_positions[$matching_index] < $fallback_positions[$fallback_index]
+                    )
+                ) {
+                    $position = $matching_positions[$matching_index++];
+                } else {
+                    $position = $fallback_positions[$fallback_index++];
+                }
+
+                $candidate = $dynamic_routes[$position];
                 $matched = preg_match($this->route_patterns[spl_object_id($candidate)], $request_uri, $arguments);
                 if ($matched === false) {
                     throw new RuntimeException(sprintf('Unable to match route "%s": %s', $candidate->getPath(), preg_last_error_msg()));
@@ -403,7 +454,7 @@ class Katya
         $request = $request->withAddedAttributes($arguments);
         $services = $this->services;
 
-        $next = function ($request) use ($route, $services) {
+        $terminal = function ($request) use ($route, $services) {
             $controller = $route->getController();
             if (is_array($controller) && is_string($controller[0])) {
                 if ($this->container_resolver !== null) {
@@ -423,17 +474,62 @@ class Katya
                 : call_user_func($controller, $request);
         };
 
-        $middlewares = array_merge($this->getMiddlewares(), $route->getMiddlewares());
-        foreach (array_reverse($middlewares) as $middleware) {
-            $next = fn($request) => $middleware->process($request, $next);
-        }
-
-        $result = call_user_func($next, $request);
+        $pipeline = $this->getMiddlewarePipeline($route);
+        $result = $pipeline === null
+            ? $terminal($request)
+            : $pipeline($request, $terminal);
         if (!$result instanceof Response) {
             throw new UnexpectedValueException(sprintf('Controller must return a Response object, got type %s', get_debug_type($result)));
         }
 
         return $result;
+    }
+
+    /**
+     * Return a cached middleware pipeline for a route.
+     *
+     * @return Closure|null
+     */
+    private function getMiddlewarePipeline(Route $route): ?Closure
+    {
+        $route_id = spl_object_id($route);
+        $router_version = $this->getMiddlewareVersion();
+        $route_version = $route->getMiddlewareVersion();
+        $cached = $this->middleware_pipeline_cache[$route_id] ?? null;
+
+        if (
+            $cached !== null
+            && $cached['router_version'] === $router_version
+            && $cached['route_version'] === $route_version
+        ) {
+            return $cached['pipeline'];
+        }
+
+        $middlewares = $this->getMiddlewares();
+        foreach ($route->getMiddlewares() as $middleware) {
+            $middlewares[] = $middleware;
+        }
+        $pipeline = null;
+        foreach (array_reverse($middlewares) as $middleware) {
+            $next = $pipeline;
+            $pipeline = static function ($request, callable $terminal) use ($middleware, $next) {
+                $next_handler = static function ($next_request) use ($next, $terminal) {
+                    return $next === null
+                        ? $terminal($next_request)
+                        : $next($next_request, $terminal);
+                };
+
+                return $middleware->process($request, $next_handler);
+            };
+        }
+
+        $this->middleware_pipeline_cache[$route_id] = [
+            'router_version' => $router_version,
+            'route_version' => $route_version,
+            'pipeline' => $pipeline,
+        ];
+
+        return $pipeline;
     }
 
     /**
@@ -452,7 +548,7 @@ class Katya
      * Return the regex pattern for a string path.
      *
      * @param string $path String path
-     * @return array{string, bool}
+     * @return array{string, bool, ?string}
      * @throws InvalidArgumentException When the route pattern is invalid
      */
     private function getPattern(string $path): array
@@ -479,6 +575,25 @@ class Katya
             $path
         );
 
+        $first_segment = null;
+        if ($wildcards !== []) {
+            $segment_end = strpos($path, '/', 1);
+            $first_segment = false === $segment_end
+                ? $path
+                : substr($path, 0, $segment_end);
+
+            foreach ($wildcards as $token => $_) {
+                if (str_contains($first_segment, $token)) {
+                    $first_segment = null;
+                    break;
+                }
+            }
+
+            if ($first_segment !== null) {
+                $first_segment = str_replace('%', '%25', $first_segment);
+            }
+        }
+
         // Escape literal path content while keeping wildcard expressions intact.
         $pattern = preg_quote(str_replace('%', '%25', $path), '#');
 
@@ -491,7 +606,7 @@ class Katya
             throw new InvalidArgumentException(sprintf('Invalid route pattern "%s": %s', $original_path, preg_last_error_msg()));
         }
 
-        return [$pattern, $wildcards !== []];
+        return [$pattern, $wildcards !== [], $first_segment];
     }
 
     /**

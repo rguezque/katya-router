@@ -350,6 +350,8 @@ $router->setServices($services);
 
 Las plantillas deben estar dentro del directorio configurado para el namespace correspondiente; las rutas y enlaces simbólicos que apunten fuera de él se rechazan.
 
+Durante un `fetch` de nivel superior, las rutas de plantillas ya resueltas se reutilizan en renderizaciones anidadas, como parciales repetidas. La caché se descarta al terminar ese `fetch`, por lo que los cambios, eliminaciones y enlaces simbólicos se vuelven a comprobar en la siguiente renderización.
+
 ```php
 $router->get('/home', function (Request $request, Services $services): Response {
     $view = $services->view();

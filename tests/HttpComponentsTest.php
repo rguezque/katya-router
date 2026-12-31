@@ -75,6 +75,19 @@ final class HttpComponentsTest extends TestCase
         self::assertSame('items?a=1', Request::buildQuery(' items ', ['a' => 1]));
     }
 
+    public function testGetAttributePreservesNullValuesAndNamedAttributeSemantics(): void
+    {
+        $request = new Request([], [], [], [], [], [
+            'id' => null,
+            'name' => 'Ada',
+            12 => 'numeric',
+        ]);
+
+        self::assertNull($request->getAttribute('id', 'fallback'));
+        self::assertSame('Ada', $request->getAttribute(' name '));
+        self::assertSame('fallback', $request->getAttribute('12', 'fallback'));
+    }
+
     public function testRequestPreservesUnknownMethodsAndSupportsMethodOverride(): void
     {
         $request = new Request([], [], ['REQUEST_METHOD' => 'TRACE'], [], [], []);

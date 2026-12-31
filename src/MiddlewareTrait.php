@@ -7,6 +7,7 @@ use rguezque\Contract\MiddlewareInterface;
 /**
  * @method self middleware(MiddlewareInterface $middleware) Add a middleware to exec before the route controller.
  * @method array getMiddlewares() Return the middlewares array.
+ * @method int getMiddlewareVersion() Return the middleware configuration version.
  * @method bool hasMiddlewares() Return true if the router, group or route has at least one middleware.
  */
 trait MiddlewareTrait {
@@ -17,6 +18,8 @@ trait MiddlewareTrait {
      */
     private array $before = [];
 
+    private int $middleware_version = 0;
+
     /**
      * Add a middleware to exec before the route controller.
      * 
@@ -26,6 +29,7 @@ trait MiddlewareTrait {
     public function middleware(MiddlewareInterface $middleware): self
     {
         $this->before[] = $middleware;
+        $this->middleware_version++;
         return $this;
     }
 
@@ -36,6 +40,11 @@ trait MiddlewareTrait {
      */
     public function getMiddlewares(): array {
         return $this->before;
+    }
+
+    public function getMiddlewareVersion(): int
+    {
+        return $this->middleware_version;
     }
 
     /**
